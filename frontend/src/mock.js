@@ -4,10 +4,11 @@
 // Serve para usar e testar o front-end sem PostgreSQL nem servidor Python.
 
 import { DEMO_CONDOMINIUM_ID } from './config.js';
+import { maintenanceRoutes, seedMaintenance } from './mock-maintenance.js';
 
 const TZ = 'America/Sao_Paulo';
 const OFFSET = '-03:00'; // São Paulo não tem horário de verão desde 2019
-const STORE_KEY = 'condohub.mock.v1';
+const STORE_KEY = 'condohub.mock.v2';
 
 const U = {
   aline: 'aaaaaaaa-0000-0000-0000-000000000001',
@@ -16,7 +17,7 @@ const U = {
   paula: 'aaaaaaaa-0000-0000-0000-000000000004',
 };
 
-class MockError extends Error {
+export class MockError extends Error {
   constructor(status, code, message) {
     super(message);
     this.status = status;
@@ -27,16 +28,16 @@ class MockError extends Error {
 // ---------------------------------------------------------------- datas
 
 const pad = (n) => String(n).padStart(2, '0');
-const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`);
-const todayIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-function addDays(iso, days) {
+export const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`);
+export const todayIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+export function addDays(iso, days) {
   const [y, m, d] = iso.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d + days));
   return `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
 }
-const at = (date, time) => `${date}T${time.slice(0, 5)}:00${OFFSET}`;
-const ms = (iso) => Date.parse(iso);
-const nowIso = () => {
+export const at = (date, time) => `${date}T${time.slice(0, 5)}:00${OFFSET}`;
+export const ms = (iso) => Date.parse(iso);
+export const nowIso = () => {
   const d = new Date(Date.now() - 3 * 3600 * 1000);
   return `${d.toISOString().slice(0, 19)}${OFFSET}`;
 };
@@ -123,7 +124,10 @@ function load() {
   } catch {
     db = null;
   }
-  if (!db) db = seed();
+  if (!db) {
+    db = seed();
+    seedMaintenance(db);
+  }
   return db;
 }
 function save() {
@@ -137,10 +141,10 @@ function save() {
 // ---------------------------------------------------------------- regras (espelho do service.py)
 
 const ACTIVE = ['pending', 'confirmed'];
-const member = (userId) => db.members.find((m) => m.user_id === userId);
-const notFound = (what) => new MockError(404, 'not_found', `Não encontrado: ${what}`);
+export const member = (userId) => db.members.find((m) => m.user_id === userId);
+export const notFound = (what) => new MockError(404, 'not_found', `Não encontrado: ${what}`);
 
-function requireUser(userId) {
+export function requireUser(userId) {
   if (!userId) throw new MockError(400, 'user_required', 'Informe o usuário no cabeçalho X-User-Id');
   if (!member(userId)) throw new MockError(422, 'unknown_user', 'O usuário informado não participa deste condomínio');
   return userId;
@@ -283,7 +287,7 @@ function notify(userIds, kind, title, body, reservationId) {
     db.notifications.push({ id: uuid(), user_id: userId, kind, title, body: body || null, incident_id: null, reservation_id: reservationId, read_at: null, created_at: nowIso() });
   }
 }
-const managers = () => db.members.filter((m) => m.role === 'manager' || m.role === 'admin').map((m) => m.user_id);
+export const managers = () => db.members.filter((m) => m.role === 'manager' || m.role === 'admin').map((m) => m.user_id);
 
 function createReservation(userId, data) {
   requireUser(userId);
@@ -440,7 +444,7 @@ export async function handleMock({ method, path, query, body, userId }) {
   try {
     if (!match || match[1] !== db.condominium.id) throw notFound('Condomínio');
     if (userId && !member(userId)) throw new MockError(422, 'unknown_user', 'O usuário informado não participa deste condomínio');
-    for (const [verb, pattern, fn] of ROUTES) {
+    for (const [verb, pattern, fn] of [...ROUTES, ...maintenanceRoutes(() => db)]) {
       const m = match[2].match(pattern);
       if (verb === method && m) {
         const result = fn({ m, query, body, userId });
@@ -461,5 +465,6 @@ export async function handleMock({ method, path, query, body, userId }) {
 /** Volta os dados de demonstração ao estado inicial. */
 export function resetMock() {
   db = seed();
+  seedMaintenance(db);
   save();
 }

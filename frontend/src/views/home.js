@@ -69,7 +69,7 @@ export default function home(root) {
           <div class="quick-grid">
             <a class="quick quick--primary" href="#/areas">${icon('calendar-dots', 26)}Reserva de espaço</a>
             <button type="button" class="quick" data-action="soon" data-label="Encomendas">${icon('package', 26)}Encomendas</button>
-            <button type="button" class="quick" data-action="soon" data-label="Ocorrências">${icon('alert', 26)}Ocorrências</button>
+            <a class="quick" href="#/manutencao">${icon('alert', 26)}Manutenções</a>
             <button type="button" class="quick" data-action="soon" data-label="Financeiro">${icon('wallet', 26)}Financeiro</button>
           </div>
         </section>
@@ -102,6 +102,17 @@ export default function home(root) {
               <span class="row-link__body">
                 <span class="row-link__title" style="display:block">Área do administrador</span>
                 <span class="row-link__sub" style="display:block">Editar áreas, regras e aprovar reservas</span>
+              </span>
+              <span class="chev">${icon('chevron-right', 16, 2)}</span>
+            </a>`
+          : ''}
+        ${isStaff(me)
+          ? html`
+            <a class="row-link" href="#/sindico/manutencoes" style="margin-top:-12px">
+              <span class="tile-icon tile-icon--sm">${icon('settings', 18)}</span>
+              <span class="row-link__body">
+                <span class="row-link__title" style="display:block">Painel de manutenções</span>
+                <span class="row-link__sub" style="display:block">Painel web: aprovar, priorizar e agendar</span>
               </span>
               <span class="chev">${icon('chevron-right', 16, 2)}</span>
             </a>`

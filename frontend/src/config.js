@@ -31,8 +31,18 @@ function readQuery() {
   return out;
 }
 
-let current = { ...DEFAULTS, ...readStored(), ...readQuery() };
+const fromQuery = readQuery();
+let current = { ...DEFAULTS, ...readStored(), ...fromQuery };
 const listeners = new Set();
+
+// Parâmetros da URL passam a valer também nos próximos carregamentos.
+if (Object.keys(fromQuery).length) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(current));
+  } catch {
+    /* navegação privada */
+  }
+}
 
 export function settings() {
   return current;
