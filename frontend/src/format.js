@@ -114,3 +114,74 @@ export function initials(name) {
 }
 
 export const firstName = (name) => (name || '').split(/\s+/)[0];
+
+// ---------------------------------------------------------------- manutenção
+
+export const INCIDENT_STATUS = {
+  submitted: { label: 'Enviado', tone: 'warn', staff: 'Nova' },
+  under_review: { label: 'Em análise', tone: 'warn', staff: 'Em análise' },
+  approved: { label: 'Aprovado', tone: 'accent', staff: 'Aprovada' },
+  in_progress: { label: 'Em execução', tone: 'info', staff: 'Em execução' },
+  done: { label: 'Concluído', tone: 'neutral', staff: 'Concluída' },
+  rejected: { label: 'Recusado', tone: 'danger', staff: 'Recusada' },
+};
+export const INCIDENT_STEPS = ['submitted', 'under_review', 'approved', 'in_progress', 'done'];
+export const OPEN_INCIDENT = ['submitted', 'under_review', 'approved', 'in_progress'];
+
+export const PRIORITY = {
+  high: { label: 'Alta', sla: 'até 48 h', tone: 'danger' },
+  medium: { label: 'Média', sla: 'até 5 dias', tone: 'warn' },
+  low: { label: 'Baixa', sla: 'até 15 dias', tone: 'accent' },
+};
+
+export const REJECTION = {
+  already_scheduled: 'Já existe manutenção agendada para este local',
+  already_done: 'O serviço já foi realizado',
+  provider_already_requested: 'O prestador já foi acionado',
+  unit_responsibility: 'É responsabilidade da unidade',
+  other: 'Outro motivo',
+};
+
+export const ORIGIN = { resident: 'Morador', manual: 'Síndico', preventive: 'Preventiva' };
+export const PROVIDER_KIND = { external: 'Prestador externo', employee: 'Funcionário' };
+export const CONTRACT = { on_demand: 'Sob demanda', monthly: 'Mensal', semiannual_annual: 'Semestral/anual' };
+export const SHIFT = { morning: 'Manhã', afternoon: 'Tarde', business_hours: 'Horário comercial' };
+export const FREQUENCY = { weekly: 'Semanal', monthly: 'Mensal', quarterly: 'Trimestral', semiannual: 'Semestral', annual: 'Anual' };
+export const PREVENTIVE_EVENT = { reservation_ended: 'Fim de reserva', reservation_canceled: 'Reserva cancelada', move_completed: 'Mudança concluída' };
+export const WINDOW = { within_2h: 'em até 2 horas', within_4h: 'em até 4 horas', next_day_10am: 'no dia seguinte, 10h' };
+
+/** "09/10 · 08:41" */
+export function shortDateTime(instant) {
+  const iso = isoDateOf(instant);
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)} · ${timeOf(instant)}`;
+}
+/** "09/10/2026" */
+export function shortDate(isoOrInstant) {
+  const iso = isoOrInstant.length === 10 ? isoOrInstant : isoDateOf(isoOrInstant);
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+}
+
+export function money(value) {
+  if (value === null || value === undefined || value === '') return '—';
+  return Number(value).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+/** Horário de uma visita: "13/10, 9h–12h" */
+export function visitLabel(start, end) {
+  if (!start) return null;
+  const date = isoDateOf(start);
+  const h = (i) => hourLabel(`${timeOf(i)}:00`);
+  return `${date.slice(8, 10)}/${date.slice(5, 7)}, ${h(start)}${end ? `–${h(end)}` : ''}`;
+}
+
+/** Data/hora local (YYYY-MM-DD + HH:MM) → ISO com o fuso do condomínio. */
+export function localToIso(date, time) {
+  if (!date) return null;
+  const probe = new Date(`${date}T12:00:00Z`);
+  const local = new Date(probe.toLocaleString('en-US', { timeZone: tz }));
+  const utc = new Date(probe.toLocaleString('en-US', { timeZone: 'UTC' }));
+  const offsetMin = Math.round((local - utc) / 60000);
+  const sign = offsetMin <= 0 ? '-' : '+';
+  const abs = Math.abs(offsetMin);
+  return `${date}T${time || '08:00'}:00${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}

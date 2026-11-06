@@ -26,7 +26,7 @@ export default function notifications(root) {
         ${items.length
           ? items.map((n) => html`
             <button type="button" class="row-link" data-action="open" data-id="${n.id}" style="${n.read_at ? '' : 'border-color:var(--accent)'}">
-              <span class="tile-icon tile-icon--sm">${icon(n.reservation_id ? 'calendar' : 'bell', 18)}</span>
+              <span class="tile-icon tile-icon--sm">${icon(n.reservation_id ? 'calendar' : n.incident_id ? 'alert' : 'bell', 18)}</span>
               <span class="row-link__body">
                 <span class="row-link__title" style="display:block">${n.title}</span>
                 ${n.body ? html`<span class="row-link__sub" style="display:block">${n.body}</span>` : ''}
@@ -45,6 +45,7 @@ export default function notifications(root) {
       if (!n) return;
       if (!n.read_at) await api.readNotification(n.id).catch(() => {});
       if (n.reservation_id) location.hash = `#/reservas/${n.reservation_id}`;
+      else if (n.incident_id) location.hash = `#/manutencao/${n.incident_id}`;
       else load();
     },
   });

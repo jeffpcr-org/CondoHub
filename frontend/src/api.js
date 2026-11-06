@@ -96,6 +96,36 @@ export const api = {
   cancelReservation: (id, reason) => request('POST', `/reservations/${id}/cancel`, { body: { reason: reason || null } }),
   approveReservation: (id) => request('POST', `/reservations/${id}/approve`),
   rejectReservation: (id, reason) => request('POST', `/reservations/${id}/reject`, { body: { reason } }),
+
+  // manutenção — cadastros
+  maintenanceTypes: () => cached('mtypes', () => request('GET', '/maintenance-types', { query: { active: true } })),
+  maintenanceLocations: () => cached('mlocs', () => request('GET', '/maintenance-locations', { query: { active: true } })),
+
+  // manutenção — ocorrências
+  incidents: (query) => request('GET', '/incidents', { query }),
+  incidentsSummary: () => request('GET', '/incidents/summary'),
+  incident: (id) => request('GET', `/incidents/${id}`),
+  createIncident: (data) => request('POST', '/incidents', { body: data }),
+  scheduleIncident: (data) => request('POST', '/incidents/scheduled', { body: data }),
+  reviewIncident: (id) => request('POST', `/incidents/${id}/review`),
+  approveIncident: (id, data) => request('POST', `/incidents/${id}/approve`, { body: data }),
+  rejectIncident: (id, data) => request('POST', `/incidents/${id}/reject`, { body: data }),
+  startIncident: (id) => request('POST', `/incidents/${id}/start`, { body: {} }),
+  finishIncident: (id, data) => request('POST', `/incidents/${id}/finish`, { body: data }),
+  rateIncident: (id, data) => request('POST', `/incidents/${id}/rating`, { body: data }),
+
+  // manutenção — histórico, prestadores e preventivas
+  historyGroups: (query) => request('GET', '/maintenance-history/groups', { query }),
+  history: (query) => request('GET', '/maintenance-history', { query }),
+  providers: (query) => request('GET', '/service-providers', { query }),
+  provider: (id) => request('GET', `/service-providers/${id}`),
+  createProvider: (data) => request('POST', '/service-providers', { body: data }),
+  updateProvider: (id, data) => request('PATCH', `/service-providers/${id}`, { body: data }),
+  preventives: () => request('GET', '/preventive-maintenances'),
+  createPreventive: (data) => request('POST', '/preventive-maintenances', { body: data }),
+  updatePreventive: (id, data) => request('PATCH', `/preventive-maintenances/${id}`, { body: data }),
+  maintenanceCalendar: (month) => request('GET', '/maintenance-calendar', { query: { month } }),
+  runPreventiveJob: () => request('POST', '/jobs/preventive-maintenance/run'),
 };
 
 /** Endereço público de um arquivo (regulamento). Caminhos relativos vêm da API. */
