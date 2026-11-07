@@ -3,8 +3,9 @@ import { api } from '../api.js';
 import { html } from '../html.js';
 import { icon } from '../icons.js';
 import { setDraft, startDraft } from '../draft.js';
-import { dateTimeLabel, hhmm, isoDateOf, reservationWhen, timeOf } from '../format.js';
-import { createScreen, errorHandlers, errorView, loadingView, statusTag, toast, topbar } from '../ui.js';
+import { STATUS, dateTimeLabel, hhmm, isoDateOf, reservationWhen, timeOf } from '../format.js';
+import { autoRefresh, createScreen, errorHandlers, errorView, loadingView, statusTag, toast, topbar, spin } from '../ui.js';
+import { isDelinquent, showDelinquencyModal } from '../delinquency.js';
 
 export default function reservationDetail(root, { params: [id] }) {
   const screen = createScreen(root);
@@ -16,13 +17,16 @@ export default function reservationDetail(root, { params: [id] }) {
 
   const editable = () => ['pending', 'confirmed'].includes(reservation.status) && new Date(reservation.start_datetime) > Date.now();
 
-  async function load() {
-    screen.paint(loadingView());
+  async function load({ silent = false } = {}) {
+    if (!silent) screen.paint(loadingView());
     try {
-      reservation = await api.reservation(id);
-      space = await api.space(reservation.space.id).catch(() => null);
+      const next = await api.reservation(id);
+      if (silent && reservation && next.status !== reservation.status) toast(`Status da reserva: ${STATUS[next.status]?.label || next.status}`);
+      reservation = next;
+      if (!silent) space = await api.space(reservation.space.id).catch(() => null);
       paint();
     } catch (err) {
+      if (silent) throw err;
       screen.paint(errorView(err, { back: '#/reservas' }));
     }
   }
@@ -78,7 +82,7 @@ export default function reservationDetail(root, { params: [id] }) {
               <div class="result__badge result__badge--error" style="width:56px;height:56px">${icon('alert', 26)}</div>
               <h2 class="sheet__title" id="cancel-title" style="margin:0">Cancelar esta reserva?</h2>
               <div class="sheet__text">Você perderá a reserva de ${r.space.name} em ${when.date}. Essa ação não pode ser desfeita.</div>
-              <button type="button" class="btn btn--danger-solid" data-action="cancel" ${busy ? 'disabled' : ''}>${busy ? 'Cancelando…' : 'Sim, cancelar reserva'}</button>
+              <button type="button" class="btn btn--danger-solid" data-action="cancel" ${busy ? 'disabled' : ''}>${busy ? html`${spin()} Cancelando…` : 'Sim, cancelar reserva'}</button>
               <button type="button" class="btn btn--ghost" data-action="keep" ${busy ? 'disabled' : ''}>Não, manter reserva</button>
             </div>
           </div>`
@@ -108,6 +112,10 @@ export default function reservationDetail(root, { params: [id] }) {
     noop: () => {},
     edit: () => {
       const r = reservation;
+      if (isDelinquent(r.unit)) {
+        showDelinquencyModal({ units: [r.unit], onStay: () => {} });
+        return;
+      }
       startDraft(space || { id: r.space.id, name: r.space.name, icon: null, booking_mode: r.booking_mode });
       setDraft({
         editingId: r.id,
@@ -134,7 +142,7 @@ export default function reservationDetail(root, { params: [id] }) {
       try {
         reservation = await api.cancelReservation(reservation.id);
         phase = 'canceled';
-        toast('Reserva cancelada');
+        toast.success('Reserva cancelada');
       } catch (err) {
         actionError = err.message;
         phase = 'view';
@@ -144,4 +152,8 @@ export default function reservationDetail(root, { params: [id] }) {
     },
   });
   load();
+  // Aprovação ou recusa da administração aparece nesta tela sem recarregar.
+  autoRefresh(screen, async () => {
+    if (phase === 'view' && !busy) await load({ silent: true });
+  });
 }

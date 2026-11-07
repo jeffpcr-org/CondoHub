@@ -5,11 +5,13 @@ import { icon } from '../icons.js';
 import { currentDraft, setDraft } from '../draft.js';
 import { dateLabel, fileSizeLabel } from '../format.js';
 import { createScreen, errorHandlers, errorView, loadingView, topbar } from '../ui.js';
+import { guardReservationFlow } from '../delinquency.js';
 
 export default function terms(root, { params: [spaceId] }) {
   const screen = createScreen(root);
   const back = `#/reservar/${spaceId}`;
   let space = null;
+  let me = null;
   let accepted = false;
 
   async function load() {
@@ -20,10 +22,11 @@ export default function terms(root, { params: [spaceId] }) {
     }
     screen.paint(loadingView());
     try {
-      space = await api.space(spaceId);
+      [space, me] = await Promise.all([api.space(spaceId), api.me()]);
       const doc = space.rules_document;
       accepted = Boolean(draft.accepted && doc && draft.rulesDocumentId === doc.id);
       paint();
+      guardReservationFlow(me, draft.unitId || null);
     } catch (err) {
       screen.paint(errorView(err, { back }));
     }
@@ -73,6 +76,7 @@ export default function terms(root, { params: [spaceId] }) {
       paint();
     },
     continue: () => {
+      if (guardReservationFlow(me, currentDraft()?.unitId || null)) return;
       setDraft({ accepted: true, rulesDocumentId: space.rules_document.id });
       location.hash = '#/confirmar';
     },

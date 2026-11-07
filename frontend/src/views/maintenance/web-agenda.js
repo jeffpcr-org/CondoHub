@@ -6,7 +6,7 @@ import {
   FREQUENCY, PREVENTIVE_EVENT, WINDOW, addMonths, hhmm, hourLabel, isoDateOf, monthLabel, monthOf, shortDate,
   shortDateTime, timeOf, todayIso, weekdayOf,
 } from '../../format.js';
-import { createScreen, errorHandlers, errorView, loadingView, switchButton, toast } from '../../ui.js';
+import { createScreen, errorHandlers, errorView, loadingView, switchButton, toast, spin } from '../../ui.js';
 import { isStaff, webDenied, webShell } from './shared.js';
 
 const KIND_LABEL = { recurring: 'Recorrente', event: 'Por evento (reserva)', manual: 'Avulsa', corrective: 'Corretiva' };
@@ -157,7 +157,7 @@ export default function webAgenda(root) {
         <div class="field"><label for="wr-resp">Responsável</label><select id="wr-resp" class="select" name="default_provider_id">${s.providers.map((p) => html`<option value="${p.id}" ${p.id === f.default_provider_id ? 'selected' : ''}>${p.name}</option>`)}</select></div>
         <div class="notice">${icon('info', 18)}<div data-summary>${summary(f)}</div></div>
         ${s.error ? html`<div class="notice notice--danger" role="alert">${icon('alert', 18)}<div>${s.error}</div></div>` : ''}
-        <button type="button" class="btn btn--primary btn--block" data-action="save" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Salvando…' : 'Salvar regra'}</button>
+        <button type="button" class="btn btn--primary btn--block" data-action="save" ${s.busy ? 'disabled' : ''}>${s.busy ? html`${spin()} Salvando…` : 'Salvar regra'}</button>
       </section>`;
   }
 
@@ -234,7 +234,7 @@ export default function webAgenda(root) {
         await api.createPreventive(payload(f));
         s.rules = await api.preventives();
         s.form = null;
-        toast('Regra criada');
+        toast.success('Regra criada');
         await loadMonth();
       } catch (err) {
         s.error = err.message;
@@ -251,7 +251,7 @@ export default function webAgenda(root) {
         s.rules = await api.preventives();
         await loadMonth();
       } catch (err) {
-        toast(err.message);
+        toast.error(err.message);
       }
       s.busy = false;
       if (screen.alive()) paint();
@@ -270,7 +270,7 @@ export default function webAgenda(root) {
       toast(updated.is_active ? 'Regra reativada' : 'Regra pausada');
       await loadMonth();
     } catch (err) {
-      toast(err.message);
+      toast.error(err.message);
     }
   });
 

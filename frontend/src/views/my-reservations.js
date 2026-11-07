@@ -3,15 +3,16 @@ import { api } from '../api.js';
 import { html } from '../html.js';
 import { icon } from '../icons.js';
 import { reservationWhen } from '../format.js';
-import { createScreen, errorHandlers, errorView, loadingView, statusTag, tabbar, topbar } from '../ui.js';
+import { autoRefresh, createScreen, errorHandlers, errorView, skeletonView, statusTag, tabbar, topbar } from '../ui.js';
 
 const ACTIVE = new Set(['pending', 'confirmed']);
 
-export default function myReservations(root) {
+export default function myReservations(root, { query = {} } = {}) {
   const screen = createScreen(root);
+  const highlight = query.nova || null; // reserva recém-criada (vem da confirmação)
 
-  async function load() {
-    screen.paint(loadingView());
+  async function load({ silent = false } = {}) {
+    if (!silent) screen.paint(skeletonView({ back: '#/', title: 'Minhas reservas', rows: 4 }));
     try {
       const [reservations, spaces] = await Promise.all([api.reservations({ mine: true }), api.spaces().catch(() => [])]);
       const icons = Object.fromEntries(spaces.map((s) => [s.id, s.icon]));
@@ -20,17 +21,19 @@ export default function myReservations(root) {
       const history = reservations.filter((r) => !upcoming.includes(r)).reverse();
       screen.paint(render(upcoming, history, icons));
     } catch (err) {
+      if (silent) throw err;
       screen.paint(errorView(err));
     }
   }
 
   const item = (r, icons) => html`
-    <a class="row-link" href="#/reservas/${r.id}" aria-label="Ver detalhes da reserva: ${r.space.name}, ${reservationWhen(r).short}">
+    <a class="row-link ${r.id === highlight ? 'row-link--new' : ''}" href="#/reservas/${r.id}" aria-label="Ver detalhes da reserva: ${r.space.name}, ${reservationWhen(r).short}">
       <span class="tile-icon tile-icon--sm">${icon(icons[r.space.id], 18)}</span>
       <span class="row-link__body">
         <span class="row-link__title" style="display:block">${r.space.name}</span>
         <span class="row-link__sub" style="display:block">${reservationWhen(r).short}</span>
       </span>
+      ${r.id === highlight ? html`<span class="tag tag--small tag--accent">Nova</span>` : ''}
       ${statusTag(r.status)}
     </a>`;
 
@@ -58,4 +61,6 @@ export default function myReservations(root) {
 
   screen.on(errorHandlers(load));
   load();
+  // Aprovação/recusa feita pela administração aparece sem recarregar a página.
+  autoRefresh(screen, () => load({ silent: true }));
 }

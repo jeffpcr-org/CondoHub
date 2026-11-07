@@ -2,7 +2,7 @@
 import { api } from '../../api.js';
 import { html } from '../../html.js';
 import { icon } from '../../icons.js';
-import { createScreen, errorHandlers, errorView, loadingView, topbar, wait } from '../../ui.js';
+import { createScreen, errorHandlers, errorView, loadingView, spin, toast, topbar, wait } from '../../ui.js';
 
 export default function maintenanceNew(root) {
   const screen = createScreen(root);
@@ -72,7 +72,7 @@ export default function maintenanceNew(root) {
         ${error ? html`<div class="notice notice--danger" role="alert">${icon('alert', 18)}<div>${error}</div></div>` : ''}
       </main>
       <footer class="footer">
-        <button type="button" class="btn btn--primary" data-action="submit" ${sending || noUnit ? 'disabled' : ''}>${sending ? 'Enviando…' : 'Enviar solicitação'}</button>
+        <button type="button" class="btn btn--primary" data-action="submit" ${sending || noUnit ? 'disabled' : ''}>${sending ? html`${spin()} Enviando…` : 'Enviar solicitação'}</button>
       </footer>`;
   }
 
@@ -90,7 +90,7 @@ export default function maintenanceNew(root) {
       </div>
       <footer class="footer footer--plain">
         <a class="btn btn--primary" href="#/manutencao/${created.id}">Acompanhar status</a>
-        <a class="btn btn--text" href="#/manutencao">Voltar para manutenções</a>
+        <a class="btn btn--text" href="#/manutencao?nova=${created.id}">Ver minhas manutenções</a>
       </footer>`;
   }
 
@@ -130,8 +130,12 @@ export default function maintenanceNew(root) {
           wait(500),
         ]);
         created = res;
+        toast.success(`Solicitação ${res.code} registrada`);
       } catch (err) {
-        error = err.message;
+        error = err.code === 'network_error' || err.code === 'timeout'
+          ? `${err.message} Seus dados continuam preenchidos.`
+          : err.message;
+        toast.error('Não foi possível enviar a solicitação');
       }
       sending = false;
       if (screen.alive()) paint();

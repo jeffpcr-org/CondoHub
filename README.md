@@ -53,6 +53,8 @@ psql -d condohub -v ON_ERROR_STOP=1 -f db/03_demo.sql   # opcional, dados para a
 
 Depois, marque o banco como migrado no Alembic (passo 2 da seção da API). As próximas mudanças de esquema serão migrações do Alembic.
 
+> **Já tinha o banco criado antes?** Não precisa recriar: rode `uv run alembic upgrade head` na pasta `api/` para aplicar as migrações novas (por exemplo, a `0002`, que leva a inadimplência para a unidade).
+
 ### 4. Conferir
 
 ```bash
@@ -95,8 +97,10 @@ source $HOME/.local/bin/env
 ```bash
 cd api
 uv sync
-uv run alembic stamp 0001        # banco criado pelo psql (seção anterior)
+uv run alembic stamp head        # banco criado agora pelo psql (seção anterior)
 ```
+
+O `01_schema.sql` já traz o esquema da versão mais recente, por isso um banco novo é marcado com `stamp head`. Para um banco criado com uma versão anterior do repositório, use `uv run alembic upgrade head`: as migrações são idempotentes e migram os dados.
 
 Num banco vazio, `uv run alembic upgrade head` cria o esquema no lugar do `01_schema.sql`. Os dados iniciais (`02` e `03`) continuam sendo carregados pelo `psql`.
 
@@ -128,12 +132,27 @@ Os testes recriam o banco `condohub_test` a partir de `db/01`, `02` e `03` e nã
   | Aline Costa (Apto 302 B) | moradora | `aaaaaaaa-0000-0000-0000-000000000001` |
   | Roberto Mendes | síndico | `aaaaaaaa-0000-0000-0000-000000000002` |
   | Marcos Lima (Apto 104 A) | morador | `aaaaaaaa-0000-0000-0000-000000000003` |
-  | Paula Rocha (Apto 210 A) | moradora com pendência financeira | `aaaaaaaa-0000-0000-0000-000000000004` |
+  | Paula Rocha (Apto 210 A) | moradora de unidade **inadimplente** | `aaaaaaaa-0000-0000-0000-000000000004` |
 
 - Todas as rotas de dados ficam sob `/condominiums/{condominium_id}`. Condomínio de demonstração: `11111111-1111-1111-1111-111111111111`.
 - Erros sempre no formato `{"error": {"code": "slot_taken", "message": "Este horário já foi reservado"}}`. O `code` é estável e serve para escolher a tela; a lista de cada rota está na documentação.
 - Fotos e PDFs entram como endereço (`file_url`); o upload de arquivos fica fora da POC.
 - A geração das manutenções preventivas roda por `POST /condominiums/{id}/jobs/preventive-maintenance/run`. O parâmetro `now` permite simular uma data.
+
+### Inadimplência
+
+A flag `inadimplente` fica na tabela `unit` (unidade), não na pessoa: quando ela está ligada, **nenhum morador da unidade** consegue reservar áreas comuns, em qualquer área.
+
+- `POST /reservations` verifica a inadimplência antes de qualquer outra regra e responde `403` com `{"error": {"code": "pending_dues", ...}}`. Nada é gravado.
+- `PATCH /reservations/{id}` (mudar data/horário) também é bloqueado. Cancelar continua permitido.
+- `GET /me` e `GET /units` devolvem `inadimplente` em cada unidade; `has_pending_dues` em `/me` indica se alguma unidade da pessoa está inadimplente.
+
+Ainda não há rota nem integração para preencher a flag (fica para uma etapa posterior). Para testar, altere direto no banco:
+
+```bash
+psql -d condohub -c "UPDATE unit SET inadimplente = true  WHERE code = '302' AND block = 'B';"   # bloqueia
+psql -d condohub -c "UPDATE unit SET inadimplente = false WHERE code = '302' AND block = 'B';"   # libera
+```
 
 Exemplo:
 

@@ -5,7 +5,7 @@ import { icon } from '../../icons.js';
 import {
   INCIDENT_STATUS, ORIGIN, PRIORITY, REJECTION, dateLongLabel, localToIso, money, shortDate, shortDateTime, todayIso, visitLabel,
 } from '../../format.js';
-import { createScreen, errorHandlers, errorView, loadingView, toast } from '../../ui.js';
+import { autoRefresh, createScreen, errorHandlers, errorView, loadingView, spin, toast } from '../../ui.js';
 import { downloadCsv, incidentTag, isStaff, priorityTag, webDenied, webShell } from './shared.js';
 
 const STATUS_CHIPS = [
@@ -233,7 +233,7 @@ export default function webPanel(root) {
             <textarea id="w-just" class="textarea" name="note" rows="3" placeholder="Explique ao morador por que o pedido foi recusado.">${dec.note}</textarea>
           </div>`}
       <button type="button" class="btn btn--primary btn--block" data-action="confirm" ${s.busy ? 'disabled' : ''}>
-        ${s.busy ? 'Salvando…' : approve ? 'Aprovar e notificar morador' : 'Recusar e notificar morador'}
+        ${s.busy ? html`${spin()} Salvando…` : approve ? 'Aprovar e notificar morador' : 'Recusar e notificar morador'}
       </button>`;
   }
 
@@ -246,7 +246,7 @@ export default function webPanel(root) {
           <div><span>Visita</span><span>${visitLabel(d.scheduled_start_at, d.scheduled_end_at) || 'A combinar'}</span></div>
           <div><span>Prazo</span><span>${d.due_at ? shortDateTime(d.due_at) : '—'}</span></div>
         </div>
-        <button type="button" class="btn btn--primary btn--block" data-action="start" ${s.busy ? 'disabled' : ''}>${icon('clock', 16, 2)} Iniciar execução</button>`;
+        <button type="button" class="btn btn--primary btn--block" data-action="start" ${s.busy ? 'disabled' : ''}>${s.busy ? spin() : icon('clock', 16, 2)} Iniciar execução</button>`;
     }
     if (d.status === 'in_progress') {
       return html`
@@ -258,7 +258,7 @@ export default function webPanel(root) {
           <label for="w-cost">Custo (R$, opcional)</label>
           <input id="w-cost" class="input" name="cost" type="number" min="0" step="0.01" inputmode="decimal" value="${s.decision.cost}">
         </div>
-        <button type="button" class="btn btn--primary btn--block" data-action="finish" ${s.busy ? 'disabled' : ''}>${icon('check', 16, 2.4)} Concluir manutenção</button>`;
+        <button type="button" class="btn btn--primary btn--block" data-action="finish" ${s.busy ? 'disabled' : ''}>${s.busy ? spin() : icon('check', 16, 2.4)} Concluir manutenção</button>`;
     }
     if (d.status === 'done') {
       return html`
@@ -335,7 +335,7 @@ export default function webPanel(root) {
           <div class="field"><label for="s-fim">Até</label><input id="s-fim" class="input" type="time" name="sched.end" value="${f.end}"></div>
         </div>
         ${s.error ? html`<div class="notice notice--danger" role="alert">${icon('alert', 18)}<div>${s.error}</div></div>` : ''}
-        <button type="button" class="btn btn--primary btn--block" data-action="save-sched" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Salvando…' : 'Agendar'}</button>
+        <button type="button" class="btn btn--primary btn--block" data-action="save-sched" ${s.busy ? 'disabled' : ''}>${s.busy ? html`${spin()} Salvando…` : 'Agendar'}</button>
       </section>`;
   }
 
@@ -370,9 +370,10 @@ export default function webPanel(root) {
       s.detail = await fn();
       await refresh();
       s.done = message ? message(s.detail) : null;
-      if (!message) toast('Status atualizado');
+      toast.success(message ? 'Decisão registrada e morador notificado' : 'Status atualizado');
     } catch (err) {
       s.error = err.message;
+      toast.error(err.message);
     }
     s.busy = false;
     if (screen.alive()) paint();
@@ -488,11 +489,12 @@ export default function webPanel(root) {
           scheduled_end_at: f.date ? localToIso(f.date, f.end) : null,
         });
         await refresh();
-        toast(`Manutenção ${created.code} agendada`);
+        toast.success(`Manutenção ${created.code} agendada`);
         s.busy = false;
         return select(created.id);
       } catch (err) {
         s.error = err.message;
+        toast.error(err.message);
       }
       s.busy = false;
       if (screen.alive()) paint();
@@ -528,4 +530,16 @@ export default function webPanel(root) {
     if (e.target.dataset.change === 'prio' || e.target.name) sync(e);
   });
   load();
+
+  // Em tempo real: solicitações novas dos moradores entram na tabela e nos indicadores sem
+  // recarregar. Não atualiza enquanto o síndico digita, salva ou agenda, para não atrapalhar.
+  autoRefresh(screen, async () => {
+    const typing = screen.el.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    if (!s.summary || s.busy || s.detailLoading || s.side === 'schedule' || typing) return;
+    const before = new Set(s.incidents.map((i) => i.id));
+    await refresh();
+    const fresh = s.incidents.filter((i) => !before.has(i.id) && i.origin === 'resident');
+    if (fresh.length) toast(fresh.length === 1 ? `Nova solicitação: ${fresh[0].title}` : `${fresh.length} novas solicitações`);
+    if (screen.alive()) paint();
+  }, { ms: 10000 });
 }

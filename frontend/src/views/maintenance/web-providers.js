@@ -3,7 +3,7 @@ import { api } from '../../api.js';
 import { html } from '../../html.js';
 import { icon } from '../../icons.js';
 import { CONTRACT, FREQUENCY, PREVENTIVE_EVENT, PROVIDER_KIND, SHIFT, initials, shortDate, shortDateTime, visitLabel } from '../../format.js';
-import { createScreen, errorHandlers, errorView, loadingView, switchButton, toast } from '../../ui.js';
+import { createScreen, errorHandlers, errorView, loadingView, switchButton, toast, spin } from '../../ui.js';
 import { incidentTag, isStaff, webDenied, webShell } from './shared.js';
 
 const TABS = [['all', 'Todos'], ['external', 'Prestadores externos'], ['employee', 'Funcionários']];
@@ -192,7 +192,7 @@ export default function webProviders(root) {
           ? html`<div class="switch-row"><div><div class="switch-row__label">Ativo</div><div class="switch-row__hint">Desativado, não aparece para novas atribuições.</div></div>${switchButton({ action: 'toggle-active', checked: f.is_active, label: 'Prestador ativo' })}</div>`
           : ''}
         ${s.error ? html`<div class="notice notice--danger" role="alert">${icon('alert', 18)}<div>${s.error}</div></div>` : ''}
-        <button type="button" class="btn btn--primary btn--block" data-action="save" ${s.busy ? 'disabled' : ''}>${s.busy ? 'Salvando…' : 'Salvar cadastro'}</button>
+        <button type="button" class="btn btn--primary btn--block" data-action="save" ${s.busy ? 'disabled' : ''}>${s.busy ? html`${spin()} Salvando…` : 'Salvar cadastro'}</button>
       </section>`;
   }
 
@@ -277,7 +277,7 @@ export default function webProviders(root) {
       try {
         const saved = f.id ? await api.updateProvider(f.id, payload(f)) : await api.createProvider(payload(f));
         s.providers = await api.providers();
-        toast(f.id ? 'Cadastro atualizado' : 'Prestador cadastrado');
+        toast.success(f.id ? 'Cadastro atualizado' : 'Prestador cadastrado');
         s.busy = false;
         return select(saved.id);
       } catch (err) {
