@@ -226,9 +226,11 @@ def list_reservations(
     tags=[RESERVATIONS],
     summary="Solicitar reserva",
     description=(
-        "Cria a reserva como `pending`. Erros com `code` para a tela de confirmação: "
+        "Cria a reserva como `pending`. A primeira verificação é a inadimplência: se a unidade tem "
+        "`inadimplente = true`, responde **403** com `pending_dues` e nada é gravado. "
+        "Outros erros com `code` para a tela de confirmação: "
         "`slot_taken` (horário ocupado), `space_unavailable` (local indisponível), "
-        "`unit_conflict` (a unidade já tem reserva no período), `limit_reached`, `pending_dues`, "
+        "`unit_conflict` (a unidade já tem reserva no período), `limit_reached`, "
         "`unit_not_linked`, `terms_required`, `terms_outdated`, `invalid_slot`, `date_in_past`, `beyond_horizon`."
     ),
 )
@@ -246,7 +248,10 @@ def get_reservation(ctx: CtxDep, reservation_id: uuid.UUID):
     response_model=ReservationOut,
     tags=[RESERVATIONS],
     summary="Editar data/horário",
-    description="A reserva volta para `pending` e passa de novo pela administração.",
+    description=(
+        "A reserva volta para `pending` e passa de novo pela administração. "
+        "Unidade inadimplente não altera reservas (403 `pending_dues`)."
+    ),
 )
 def update_reservation(ctx: CtxDep, reservation_id: uuid.UUID, data: ReservationUpdate):
     service.update_reservation(ctx, service.get_reservation(ctx, reservation_id), data)

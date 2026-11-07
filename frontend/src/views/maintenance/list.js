@@ -3,7 +3,7 @@ import { api } from '../../api.js';
 import { html } from '../../html.js';
 import { icon } from '../../icons.js';
 import { OPEN_INCIDENT, REJECTION, shortDate } from '../../format.js';
-import { createScreen, errorHandlers, errorView, loadingView, tabbar, topbar } from '../../ui.js';
+import { autoRefresh, createScreen, errorHandlers, errorView, skeletonView, tabbar, topbar } from '../../ui.js';
 import { incidentTag, isStaff, progressBar, statusNote } from './shared.js';
 
 const RECENT_REJECTION_DAYS = 15;
@@ -13,20 +13,22 @@ export default function maintenanceList(root, { query }) {
   let me = null;
   let incidents = [];
   let tab = query.aba === 'finalizadas' ? 'done' : 'open';
+  const highlight = query.nova || null; // solicitação recém-aberta
 
-  async function load() {
-    screen.paint(loadingView());
+  async function load({ silent = false } = {}) {
+    if (!silent) screen.paint(skeletonView({ back: '#/', title: 'Manutenções', rows: 3, height: 112, lede: false }));
     try {
       [me, incidents] = await Promise.all([api.me(), api.incidents({ mine: true })]);
       paint();
     } catch (err) {
+      if (silent) throw err;
       screen.paint(errorView(err));
     }
   }
 
   function item(inc) {
     return html`
-      <a class="card incident" href="#/manutencao/${inc.id}" aria-label="${inc.code}: ${inc.title}">
+      <a class="card incident ${inc.id === highlight ? 'row-link--new' : ''}" href="#/manutencao/${inc.id}" aria-label="${inc.code}: ${inc.title}">
         <div class="incident__top">
           <div style="flex:1;min-width:0">
             <div class="incident__meta">${inc.code} · ${inc.maintenance_type.name}</div>
@@ -96,4 +98,6 @@ export default function maintenanceList(root, { query }) {
     },
   });
   load();
+  // Em tempo real: status mudados pelo síndico entram na lista sem recarregar a página.
+  autoRefresh(screen, () => load({ silent: true }), { ms: 10000 });
 }

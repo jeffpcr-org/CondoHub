@@ -6,7 +6,7 @@
 --   Aline (moradora, Apto 302 B)     aaaaaaaa-0000-0000-0000-000000000001
 --   Roberto Mendes (síndico)         aaaaaaaa-0000-0000-0000-000000000002
 --   Marcos (morador, Apto 104 A)     aaaaaaaa-0000-0000-0000-000000000003
---   Paula (moradora, Apto 210 A)     aaaaaaaa-0000-0000-0000-000000000004
+--   Paula (moradora, Apto 210 A)     aaaaaaaa-0000-0000-0000-000000000004  (unidade inadimplente)
 
 BEGIN;
 
@@ -25,14 +25,16 @@ BEGIN
     (marcos,  'Marcos Lima',    'marcos@exemplo.com'),
     (paula,   'Paula Rocha',    'paula@exemplo.com');
 
-  INSERT INTO condominium_user (condominium_id, user_id, role, has_pending_dues) VALUES
-    (c, aline,   'resident', false),
-    (c, roberto, 'manager',  false),
-    (c, marcos,  'resident', false),
-    (c, paula,   'resident', true);     -- para testar o bloqueio por pendência
+  INSERT INTO condominium_user (condominium_id, user_id, role) VALUES
+    (c, aline,   'resident'),
+    (c, roberto, 'manager'),
+    (c, marcos,  'resident'),
+    (c, paula,   'resident');
 
-  INSERT INTO unit (condominium_id, code, block) VALUES
-    (c, '302', 'B'), (c, '104', 'A'), (c, '210', 'A'), (c, '511', 'B'), (c, '701', 'A'), (c, '203', 'B');
+  INSERT INTO unit (condominium_id, code, block, inadimplente) VALUES
+    (c, '302', 'B', false), (c, '104', 'A', false),
+    (c, '210', 'A', true),              -- unidade da Paula: para testar o bloqueio por inadimplência
+    (c, '511', 'B', false), (c, '701', 'A', false), (c, '203', 'B', false);
 
   INSERT INTO unit_resident (condominium_id, unit_id, user_id, relation)
   SELECT c, u.id, x.user_id, 'resident'

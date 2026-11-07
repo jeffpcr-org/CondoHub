@@ -82,7 +82,6 @@ CREATE TABLE condominium_user (
   user_id           uuid NOT NULL REFERENCES app_user (id),
   role              user_role NOT NULL DEFAULT 'resident',
   is_active         boolean NOT NULL DEFAULT true,    -- se falso, não reserva nem abre solicitações
-  has_pending_dues  boolean NOT NULL DEFAULT false,   -- bloqueia reserva quando a área exigir
   created_at        timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (condominium_id, user_id)
 );
@@ -94,10 +93,12 @@ CREATE TABLE unit (
   condominium_id  uuid NOT NULL REFERENCES condominium (id),
   code            text NOT NULL,                      -- número do apartamento (302)
   block           text NOT NULL,                      -- bloco ou torre (B)
+  inadimplente    boolean NOT NULL DEFAULT false,     -- pendência financeira: bloqueia reservas de todos os moradores
   CONSTRAINT unit_tenant_uk UNIQUE (id, condominium_id),
   CONSTRAINT unit_code_block_uk UNIQUE (condominium_id, block, code)
 );
 COMMENT ON TABLE unit IS 'Unidades do condomínio';
+COMMENT ON COLUMN unit.inadimplente IS 'Unidade com pendência financeira; nenhum morador dela reserva áreas comuns';
 
 CREATE TABLE unit_resident (
   id              uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -130,7 +131,6 @@ CREATE TABLE condo_space (
   max_per_unit         integer NOT NULL DEFAULT 3,
   booking_horizon_days integer NOT NULL DEFAULT 90,   -- até quantos dias à frente o calendário abre
   requires_terms       boolean NOT NULL DEFAULT false,
-  block_if_pending     boolean NOT NULL DEFAULT false,
   is_active            boolean NOT NULL DEFAULT true,
   created_at           timestamptz NOT NULL DEFAULT now(),
   updated_at           timestamptz NOT NULL DEFAULT now(),

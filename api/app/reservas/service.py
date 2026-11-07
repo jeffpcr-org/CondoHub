@@ -1,7 +1,8 @@
 """Regras de reserva que ficam no backend (modelagem_dados_fluxo_reserva.xlsx, aba Regras de negócio).
 
 O banco garante a não sobreposição (EXCLUDE) e o aceite obrigatório; aqui ficam a grade de
-horários, o prazo de antecedência, o limite por unidade e a autorização do morador.
+horários, o prazo de antecedência, o limite por unidade, a autorização do morador e o
+bloqueio por inadimplência da unidade.
 """
 
 import calendar
@@ -11,7 +12,7 @@ from datetime import date, datetime, time, timedelta
 from sqlalchemy import and_, func, or_, select
 
 from app.context import Ctx
-from app.core.models import AppUser, CondominiumUser, UnitResident
+from app.core.models import AppUser, CondominiumUser, Unit, UnitResident
 from app.core.service import manager_ids, notify
 from app.enums import ACTIVE_RESERVATION_STATUSES, BookingMode, ReservationStatus
 from app.errors import AppError, NotFound
@@ -225,7 +226,21 @@ def resolve_period(ctx: Ctx, space: CondoSpace, day: date, start_time: time | No
     raise AppError(422, "invalid_slot", "Horário fora da grade de funcionamento da área")
 
 
-def check_user_can_book(ctx: Ctx, user_id: uuid.UUID, unit_id: uuid.UUID, space: CondoSpace) -> None:
+def check_unit_not_delinquent(ctx: Ctx, unit_id: uuid.UUID) -> None:
+    """Restrição por inadimplência: a flag fica na unidade e vale para todos os moradores dela,
+    em qualquer área. Roda antes das demais validações do agendamento."""
+    unit = ctx.db.get(Unit, unit_id)
+    if unit is None or unit.condominium_id != ctx.condominium_id:
+        raise NotFound("Unidade")
+    if unit.inadimplente:
+        raise AppError(
+            403,
+            "pending_dues",
+            "A unidade tem pendências financeiras; regularize com a administração para reservar",
+        )
+
+
+def check_user_can_book(ctx: Ctx, user_id: uuid.UUID, unit_id: uuid.UUID) -> None:
     member = ctx.db.get(CondominiumUser, (ctx.condominium_id, user_id))
     user = ctx.db.get(AppUser, user_id)
     if not (member and member.is_active and user and user.is_active):
@@ -235,8 +250,7 @@ def check_user_can_book(ctx: Ctx, user_id: uuid.UUID, unit_id: uuid.UUID, space:
     )
     if not linked:
         raise AppError(422, "unit_not_linked", "Você não está vinculado a esta unidade")
-    if space.block_if_pending and member.has_pending_dues:
-        raise AppError(422, "pending_dues", "Há pendências financeiras; esta área não aceita reserva com pendência")
+    check_unit_not_delinquent(ctx, unit_id)
 
 
 def check_period(
@@ -283,8 +297,8 @@ def get_reservation(ctx: Ctx, reservation_id: uuid.UUID) -> Reservation:
 def create_reservation(ctx: Ctx, data: ReservationCreate) -> Reservation:
     user_id = ctx.require_user()
     space = get_space(ctx, data.space_id)
+    check_user_can_book(ctx, user_id, data.unit_id)  # inclui a inadimplência, antes de qualquer outra regra
     period = resolve_period(ctx, space, data.date, data.start_time)
-    check_user_can_book(ctx, user_id, data.unit_id, space)
     check_period(ctx, space, period)
     check_unit_limit(ctx, space, data.unit_id)
 
@@ -338,6 +352,7 @@ def _require_active_future(ctx: Ctx, reservation: Reservation, action: str) -> N
 def update_reservation(ctx: Ctx, reservation: Reservation, data: ReservationUpdate) -> Reservation:
     """Editar data/horário. A reserva volta para pending e passa de novo pela administração."""
     _require_active_future(ctx, reservation, "editable")
+    check_unit_not_delinquent(ctx, reservation.unit_id)  # a alteração é um novo pedido de agendamento
     space = get_space(ctx, reservation.condo_space_id)
     period = resolve_period(ctx, space, data.date, data.start_time)
     check_period(ctx, space, period, exclude_reservation=reservation.id)

@@ -17,7 +17,8 @@ Confronto entre `modelagem_dados_fluxo_reserva.xlsx`, `modelagem_dados_fluxo_man
 
 - Nova tabela `condominium` (nome, CNPJ, administradora, fuso, contador de protocolo).
 - Todas as tabelas de dados têm `condominium_id`. As FKs são compostas `(x_id, condominium_id)`, então o banco impede, por exemplo, que uma reserva do condomínio A use uma unidade do condomínio B.
-- `app_user` virou identidade global (nome, e-mail, conta ativa). O papel (`role`), a situação no condomínio (`is_active`) e a pendência financeira (`has_pending_dues`) foram para `condominium_user`, porque a mesma pessoa pode ser síndica em um condomínio e moradora em outro. Toda coluna que aponta para usuário referencia `condominium_user`, o que garante que a pessoa participa daquele condomínio.
+- `app_user` virou identidade global (nome, e-mail, conta ativa). O papel (`role`) e a situação no condomínio (`is_active`) foram para `condominium_user`, porque a mesma pessoa pode ser síndica em um condomínio e moradora em outro. Toda coluna que aponta para usuário referencia `condominium_user`, o que garante que a pessoa participa daquele condomínio.
+- A pendência financeira é da **unidade**: `unit.inadimplente` (migração `0002`). Antes era `condominium_user.has_pending_dues` e só bloqueava áreas com `condo_space.block_if_pending`; agora bloqueia a reserva de todos os moradores da unidade, em qualquer área, e as duas colunas antigas saíram.
 - Tipos de manutenção, locais e prestadores são cadastrados por condomínio, e os nomes são únicos dentro de cada um.
 - O protocolo `MNT-0001` é numerado por condomínio (`condominium.last_incident_number`) e é único por `(condominium_id, code)`.
 - O isolamento nas consultas fica com a aplicação, que filtra por `condominium_id`. Se quiser essa garantia no banco, o próximo passo é ativar RLS com `current_setting('app.condominium_id')`.
@@ -72,7 +73,7 @@ Confronto entre `modelagem_dados_fluxo_reserva.xlsx`, `modelagem_dados_fluxo_man
 ## 5. Fora do escopo das duas modelagens (citado nas telas)
 
 - **Mensagens** (“Enviar mensagem ao síndico”, “Contestar com o síndico”).
-- Encomendas, Financeiro e Comunicados (`has_pending_dues` é só um indicador).
+- Encomendas, Financeiro e Comunicados (`unit.inadimplente` é só um indicador; o preenchimento automático da flag fica para depois).
 - Taxa por cancelamento com menos de 48h (“Cancelamento sem custo até 48h antes”).
 
 ## 6. Onde cada regra é garantida
@@ -85,7 +86,7 @@ Confronto entre `modelagem_dados_fluxo_reserva.xlsx`, `modelagem_dados_fluxo_man
 | Aceite aponta para regulamento da mesma área | FK composta `(id, condo_space_id)` | Escolher a versão vigente |
 | Modo por horário exige abertura, fechamento e duração | `CHECK` | Validar se a reserva cabe na grade |
 | Limite de reservas futuras por unidade | — | `SELECT … FOR UPDATE` / contagem na transação |
-| Usuário ativo, vinculado e sem pendência (quando exigido) | — | Validar antes de reservar |
+| Usuário ativo e vinculado à unidade; unidade sem inadimplência (`unit.inadimplente`) | — | Validar antes de reservar (`check_user_can_book` → `check_unit_not_delinquent`, 403 `pending_dues`) |
 | Transições de status da ocorrência | Trigger `incident_before_write` | — |
 | Aprovar exige prioridade e responsável; o prazo vem da prioridade | `CHECK` + trigger preenche `due_at` | Preventiva por evento informa `due_at` pela janela |
 | Recusar exige motivo e justificativa; `already_scheduled` exige a ocorrência relacionada | `CHECK` | — |

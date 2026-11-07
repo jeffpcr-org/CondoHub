@@ -3,7 +3,8 @@ import { api } from '../api.js';
 import { html } from '../html.js';
 import { icon } from '../icons.js';
 import { firstName, initials, reservationWhen } from '../format.js';
-import { comingSoon, createScreen, errorHandlers, errorView, loadingView, statusTag, tabbar } from '../ui.js';
+import { autoRefresh, comingSoon, createScreen, errorHandlers, errorView, loadingView, statusTag, tabbar } from '../ui.js';
+import { blockedUnits, delinquencyNotice, showDelinquencyModal } from '../delinquency.js';
 
 const isStaff = (me) => me.role === 'manager' || me.role === 'admin';
 
@@ -20,23 +21,27 @@ const SKYLINE = html`
 
 export default function home(root) {
   const screen = createScreen(root);
+  let me = null;
 
-  async function load() {
-    screen.paint(loadingView());
+  async function load({ silent = false } = {}) {
+    if (!silent) screen.paint(loadingView());
     try {
-      const [condo, me] = await Promise.all([api.condominium(), api.me()]);
+      let condo;
+      [condo, me] = await Promise.all([api.condominium(), api.me()]);
       const [upcoming, unread] = await Promise.all([
         api.reservations({ mine: true, status: ['pending', 'confirmed'], start: new Date().toISOString() }),
         api.notifications(true).catch(() => []),
       ]);
       screen.paint(render(condo, me, upcoming, unread));
     } catch (err) {
+      if (silent) throw err;
       screen.paint(errorView(err, { back: null }));
     }
   }
 
   function render(condo, me, upcoming, unread) {
     const next = upcoming.slice(0, 2);
+    const blocked = blockedUnits(me);
     return html`
       <div class="hero">
         <div class="hero__banner">
@@ -66,8 +71,11 @@ export default function home(root) {
       <main class="content content--gap" style="padding-top:18px">
         <section>
           <h2 class="section-label" style="margin-top:0">O que você precisa hoje?</h2>
+          ${blocked.length ? html`<div style="margin-bottom:12px">${delinquencyNotice(blocked)}</div>` : ''}
           <div class="quick-grid">
-            <a class="quick quick--primary" href="#/areas">${icon('calendar-dots', 26)}Reserva de espaço</a>
+            ${blocked.length
+              ? html`<button type="button" class="quick quick--primary" data-action="blocked-reserve" aria-describedby="delinquency-hint">${icon('calendar-dots', 26)}Reserva de espaço<span id="delinquency-hint" class="sr-only">Bloqueada por pendência financeira</span></button>`
+              : html`<a class="quick quick--primary" href="#/areas">${icon('calendar-dots', 26)}Reserva de espaço</a>`}
             <button type="button" class="quick" data-action="soon" data-label="Encomendas">${icon('package', 26)}Encomendas</button>
             <a class="quick" href="#/manutencao">${icon('alert', 26)}Manutenções</a>
             <button type="button" class="quick" data-action="soon" data-label="Financeiro">${icon('wallet', 26)}Financeiro</button>
@@ -121,6 +129,11 @@ export default function home(root) {
       ${tabbar('home')}`;
   }
 
-  screen.on({ ...errorHandlers(load), soon: comingSoon });
+  screen.on({
+    ...errorHandlers(load),
+    soon: comingSoon,
+    'blocked-reserve': () => showDelinquencyModal({ units: blockedUnits(me), onStay: () => {} }),
+  });
   load();
+  autoRefresh(screen, () => load({ silent: true }), { ms: 30000 });
 }

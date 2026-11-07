@@ -112,15 +112,139 @@ export function switchButton({ action, checked, label }) {
   return html`<button type="button" class="switch" role="switch" aria-checked="${checked ? 'true' : 'false'}" aria-label="${label}" data-action="${action}" data-focus-key="${action}"></button>`;
 }
 
+// ---------------------------------------------------------------- feedback
+
+const TOAST_ICON = { success: 'check', error: 'alert', info: 'info' };
 let toastTimer;
-export function toast(message) {
+
+/**
+ * Aviso rápido no rodapé. `tone`: 'info' (padrão), 'success' ou 'error'.
+ * Erros ficam mais tempo na tela e são anunciados como alerta para leitores de tela.
+ */
+export function toast(message, { tone = 'info' } = {}) {
   const el = document.getElementById('toast');
-  el.textContent = message;
+  if (!el) return;
+  el.className = `toast toast--${tone}`;
+  el.setAttribute('role', tone === 'error' ? 'alert' : 'status');
+  el.innerHTML = String(html`${tone !== 'info' ? icon(TOAST_ICON[tone], 16, 2.2) : ''}<span>${message}</span>`);
   el.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     el.hidden = true;
-  }, 2600);
+  }, tone === 'error' ? 4500 : 2600);
+}
+toast.success = (message) => toast(message, { tone: 'success' });
+toast.error = (message) => toast(message, { tone: 'error' });
+
+/** Mini spinner dentro de um botão ocupado: html`${spin()} Salvando…`. */
+export const spin = () => html`<span class="btn-spinner" aria-hidden="true"></span>`;
+
+let modalEl = null;
+let modalOnClose = null;
+
+export function closeModal() {
+  if (!modalEl) return;
+  modalEl.remove();
+  modalEl = null;
+  const fn = modalOnClose;
+  modalOnClose = null;
+  fn?.();
+}
+
+/**
+ * Modal centralizado por cima da tela (fica fora do conteúdo da tela, então um repaint não o apaga).
+ * actions: [{ label, href?, onClick?, variant: 'primary' | 'ghost' | 'text' }]
+ * dismissible: false impede fechar pelo fundo ou pela tecla Esc (o usuário escolhe uma ação).
+ */
+export function showModal({ tone = 'warn', iconName = 'alert', title, text, body = '', actions = [], dismissible = true, onClose }) {
+  closeModal();
+  const host = document.getElementById('app') || document.body;
+  const el = document.createElement('div');
+  el.className = 'overlay overlay--center';
+  el.innerHTML = String(html`
+    <div class="sheet modal" role="alertdialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-text">
+      <div class="result__badge result__badge--${tone}" style="width:60px;height:60px">${icon(iconName, 28)}</div>
+      <h2 class="sheet__title" id="modal-title" style="margin:0">${title}</h2>
+      <div class="sheet__text" id="modal-text">${text}</div>
+      ${body}
+      ${actions.map((a, i) => a.href
+        ? html`<a class="btn btn--${a.variant || 'primary'}" href="${a.href}" data-modal-action="${i}">${a.label}</a>`
+        : html`<button type="button" class="btn btn--${a.variant || 'primary'}" data-modal-action="${i}">${a.label}</button>`)}
+    </div>`);
+  el.addEventListener('click', (event) => {
+    const target = event.target.closest('[data-modal-action]');
+    if (target) {
+      const action = actions[Number(target.dataset.modalAction)];
+      closeModal();
+      action?.onClick?.();
+      return;
+    }
+    if (dismissible && event.target === el) closeModal();
+  });
+  el.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && dismissible) closeModal();
+    if (event.key === 'Tab') {
+      // Mantém o foco dentro do modal
+      const items = [...el.querySelectorAll('a, button')];
+      const i = items.indexOf(document.activeElement);
+      if (event.shiftKey && i <= 0) { items[items.length - 1].focus(); event.preventDefault(); }
+      else if (!event.shiftKey && i === items.length - 1) { items[0].focus(); event.preventDefault(); }
+    }
+  });
+  host.appendChild(el);
+  modalEl = el;
+  modalOnClose = onClose || null;
+  el.querySelector('[data-modal-action]')?.focus();
+  return el;
+}
+
+// Trocar de tela fecha o modal aberto.
+window.addEventListener('hashchange', () => {
+  modalOnClose = null;
+  closeModal();
+});
+
+/** Tela de carregamento com esqueleto de lista (cabeçalho real + linhas piscando). */
+export function skeletonView({ back = '#/', title, rows = 4, height = 64, lede = true } = {}) {
+  return html`
+    ${title ? topbar({ back, title }) : ''}
+    ${lede ? html`<div class="skeleton skeleton--line" style="width:62%;margin:0 24px"></div>` : ''}
+    <main class="content content--gap" aria-busy="true">
+      <span class="sr-only" role="status">Carregando…</span>
+      <div class="stack">
+        ${Array.from({ length: rows }, () => html`<div class="skeleton" style="height:${height}px"></div>`)}
+      </div>
+    </main>`;
+}
+
+/**
+ * Mantém a tela em dia com o banco: recarrega em silêncio a cada `ms`, quando a aba volta
+ * a ficar visível e quando qualquer tela grava algo pela API (evento condohub:changed).
+ * Para sozinho quando a tela sai do DOM. `fn` deve atualizar o estado e repintar sem spinner.
+ */
+export function autoRefresh(screen, fn, { ms = 15000 } = {}) {
+  let running = false;
+  const run = async () => {
+    if (!screen.alive()) return stop();
+    if (running || document.hidden || modalEl) return;
+    running = true;
+    try {
+      await fn();
+    } catch {
+      /* falha silenciosa: a próxima rodada tenta de novo */
+    }
+    running = false;
+  };
+  const timer = setInterval(run, ms);
+  const onVisible = () => !document.hidden && run();
+  document.addEventListener('visibilitychange', onVisible);
+  window.addEventListener('condohub:changed', run);
+  function stop() {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', onVisible);
+    window.removeEventListener('condohub:changed', run);
+  }
+  return stop;
 }
 
 export const comingSoon = (d) => toast(`${d.label || 'Este módulo'} chega numa próxima etapa.`);

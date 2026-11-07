@@ -7,6 +7,7 @@ import {
   WEEKDAYS_SHORT, addMonths, dateLabel, hhmm, hourLabel, monthLabel, monthOf, timeOf, todayIso, weekdayOf,
 } from '../format.js';
 import { createScreen, errorHandlers, errorView, loadingView, topbar } from '../ui.js';
+import { guardReservationFlow } from '../delinquency.js';
 
 const SELECTABLE = new Set(['available', 'partial']);
 const SLOT_CAPTION = { occupied: 'Ocupado', unavailable: 'Indisponível', past: 'Encerrado' };
@@ -34,11 +35,14 @@ export default function calendar(root, { params: [spaceId] }) {
   async function load() {
     screen.paint(loadingView());
     try {
-      state.space = await api.space(spaceId);
+      let me;
+      [state.space, me] = await Promise.all([api.space(spaceId), api.me()]);
       if (!draft || draft.spaceId !== spaceId) draft = startDraft(state.space);
+      state.me = me;
       const wanted = draft.date && draft.date >= todayIso() ? draft.date : null;
       state.startTime = wanted ? draft.startTime || null : null;
       await loadMonth(wanted ? monthOf(wanted) : minMonth(), wanted);
+      guardReservationFlow(me, draft.unitId || null);
     } catch (err) {
       screen.paint(errorView(err, { back }));
     }
@@ -205,6 +209,7 @@ export default function calendar(root, { params: [spaceId] }) {
       paint();
     },
     continue: () => {
+      if (guardReservationFlow(state.me, currentDraft()?.unitId || null)) return;
       const slot = state.slots?.find((x) => x.start_time === state.startTime);
       setDraft({
         date: state.date,

@@ -24,7 +24,6 @@ class CondoSpace(Base):
     max_per_unit: Mapped[int] = mapped_column(server_default="3")
     booking_horizon_days: Mapped[int] = mapped_column(server_default="90")
     requires_terms: Mapped[bool] = mapped_column(server_default="false")
-    block_if_pending: Mapped[bool] = mapped_column(server_default="false")
     is_active: Mapped[bool] = mapped_column(server_default="true")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now())

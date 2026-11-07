@@ -44,11 +44,21 @@ def database():
 
 
 @pytest.fixture
-def client():
+def session():
+    """Sessão do teste: tudo o que ela e a API gravam é desfeito no final."""
     connection = engine.connect()
     outer = connection.begin()
-    session = Session(bind=connection, join_transaction_mode="create_savepoint", autoflush=False, expire_on_commit=False)
+    db = Session(bind=connection, join_transaction_mode="create_savepoint", autoflush=False, expire_on_commit=False)
+    try:
+        yield db
+    finally:
+        db.close()
+        outer.rollback()
+        connection.close()
 
+
+@pytest.fixture
+def client(session):
     def override_get_db():
         try:
             yield session
@@ -62,9 +72,6 @@ def client():
         yield TestClient(app)
     finally:
         app.dependency_overrides.clear()
-        session.close()
-        outer.rollback()
-        connection.close()
 
 
 def url(path: str) -> str:

@@ -1,5 +1,8 @@
 // Cliente da CondoHub API (FastAPI). Contrato: http://localhost:8000/docs
 // Erros chegam como {"error": {"code", "message"}}; o `code` decide a tela.
+// Toda falha vira ApiError com mensagem em português (rede, tempo esgotado, erro do servidor),
+// e toda gravação bem-sucedida dispara o evento `condohub:changed` para as listas abertas
+// se atualizarem sozinhas (ver autoRefresh em ui.js).
 
 import { onSettingsChange, settings } from './config.js';
 import { handleMock } from './mock.js';
@@ -20,7 +23,26 @@ function validationMessage(data) {
   return `Dado inválido${field ? ` em "${field}"` : ''}: ${first.msg}`;
 }
 
-async function request(method, path, { body, query } = {}) {
+const TIMEOUT_MS = 20000;
+
+function serverMessage(status) {
+  if (status >= 500) return 'O servidor encontrou um erro ao processar o pedido. Tente novamente em instantes.';
+  if (status === 404) return 'Não encontramos o que você procurou. Ele pode ter sido removido.';
+  return `A API respondeu com erro ${status}`;
+}
+
+function announceChange(method, path) {
+  if (method === 'GET') return;
+  window.dispatchEvent(new CustomEvent('condohub:changed', { detail: { method, path } }));
+}
+
+async function request(method, path, opts = {}) {
+  const data = await send(method, path, opts);
+  announceChange(method, path);
+  return data;
+}
+
+async function send(method, path, { body, query } = {}) {
   const s = settings();
   const fullPath = `/condominiums/${s.condominiumId}${path}`;
 
@@ -36,11 +58,23 @@ async function request(method, path, { body, query } = {}) {
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (s.userId) headers['X-User-Id'] = s.userId;
 
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   let res;
   try {
-    res = await fetch(url, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
-  } catch {
+    res = await fetch(url, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new ApiError(0, 'timeout', 'A API demorou demais para responder. Verifique a conexão e tente novamente.');
+    }
     throw new ApiError(0, 'network_error', `Não foi possível conectar à API em ${s.apiBase}`);
+  } finally {
+    clearTimeout(timer);
   }
   if (res.status === 204) return null;
   const data = await res.json().catch(() => null);
@@ -49,22 +83,29 @@ async function request(method, path, { body, query } = {}) {
     throw new ApiError(
       res.status,
       err?.code || (res.status === 422 ? 'validation_error' : 'http_error'),
-      err?.message || validationMessage(data) || `A API respondeu com erro ${res.status}`,
+      err?.message || validationMessage(data) || serverMessage(res.status),
     );
   }
   return data;
 }
 
-// Cache curto para o que quase não muda durante a navegação.
+// Cache para o que quase não muda durante a navegação. `ttl` (ms) faz o dado expirar:
+// o usuário atual (/me) expira rápido para refletir, por exemplo, a flag de inadimplência.
 const cache = new Map();
-function cached(key, loader) {
-  if (!cache.has(key)) {
-    cache.set(key, loader().catch((err) => {
-      cache.delete(key);
-      throw err;
-    }));
+function cached(key, loader, ttl = Infinity) {
+  const hit = cache.get(key);
+  if (!hit || Date.now() - hit.at > ttl) {
+    const entry = {
+      at: Date.now(),
+      value: loader().catch((err) => {
+        if (cache.get(key) === entry) cache.delete(key);
+        throw err;
+      }),
+    };
+    cache.set(key, entry);
+    return entry.value;
   }
-  return cache.get(key);
+  return hit.value;
 }
 export function clearCache() {
   cache.clear();
@@ -76,7 +117,7 @@ export const api = {
     setTimezone(c.timezone);
     return c;
   })),
-  me: () => cached('me', () => request('GET', '/me')),
+  me: () => cached('me', () => request('GET', '/me'), 15000),
   members: () => request('GET', '/members'),
   notifications: (unread = false) => request('GET', '/notifications', { query: { unread } }),
   readNotification: (id) => request('POST', `/notifications/${id}/read`),

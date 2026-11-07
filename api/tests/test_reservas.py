@@ -1,5 +1,7 @@
 from datetime import date, timedelta
 
+from sqlalchemy import text
+
 from tests.conftest import ALINE, MARCOS, PAULA, ROBERTO, as_user, error_code, url
 
 
@@ -91,10 +93,8 @@ def test_hourly_rules(client):
 
 def test_authorization_rules(client):
     quadra = _space(client, "Quadra poliesportiva")
-    apto210 = _unit(client, "Apto 210 · Bloco A")
     apto302 = _unit(client, "Apto 302 · Bloco B")
 
-    assert error_code(_reserve(client, PAULA, quadra, apto210, _day(3), "09:00")) == "pending_dues"
     assert error_code(_reserve(client, MARCOS, quadra, apto302, _day(3), "09:00")) == "unit_not_linked"
 
     no_user = client.post(url("/reservations"), json={"space_id": quadra["id"], "unit_id": apto302["id"], "date": _day(3)})
@@ -133,3 +133,78 @@ def test_admin_edits_space(client):
     assert "Brinquedoteca" in locations
     duplicate = client.post(url("/spaces"), json={"name": "Brinquedoteca", "booking_mode": "full_day"})
     assert duplicate.status_code == 409 and error_code(duplicate) == "duplicate_name"
+
+
+# ---------------------------------------------------------------- inadimplência
+
+
+def _set_delinquent(session, unit, value=True):
+    session.execute(text("UPDATE unit SET inadimplente = :v WHERE id = :id"), {"v": value, "id": unit["id"]})
+    session.commit()  # fecha o savepoint: um erro da API depois não desfaz o ajuste
+
+
+def test_inadimplente_persisted_on_unit(client):
+    apto210 = _unit(client, "Apto 210 · Bloco A")
+    apto302 = _unit(client, "Apto 302 · Bloco B")
+    assert apto210["inadimplente"] is True
+    assert apto302["inadimplente"] is False
+
+    paula = client.get(url("/me"), headers=as_user(PAULA)).json()
+    assert paula["has_pending_dues"] is True
+    assert paula["units"][0]["inadimplente"] is True
+    assert client.get(url("/me"), headers=as_user(ALINE)).json()["has_pending_dues"] is False
+
+
+def test_inadimplente_blocks_every_space(client):
+    apto210 = _unit(client, "Apto 210 · Bloco A")
+    for name, start in (("Quadra poliesportiva", "09:00"), ("Salão de festas", None)):
+        blocked = _reserve(client, PAULA, _space(client, name), apto210, _day(3), start)
+        assert blocked.status_code == 403 and error_code(blocked) == "pending_dues", blocked.text
+    # Nada foi gravado
+    assert client.get(url("/reservations"), params={"mine": True}, headers=as_user(PAULA)).json() == []
+
+
+def test_inadimplencia_checked_before_other_rules(client):
+    quadra = _space(client, "Quadra poliesportiva")
+    apto210 = _unit(client, "Apto 210 · Bloco A")
+    # Horário inválido e data passada: a inadimplência responde primeiro
+    assert error_code(_reserve(client, PAULA, quadra, apto210, _day(3), "08:00")) == "pending_dues"
+    assert error_code(_reserve(client, PAULA, quadra, apto210, _day(-1), "09:00")) == "pending_dues"
+
+
+def test_inadimplencia_blocks_all_residents_of_unit(client, session):
+    quadra = _space(client, "Quadra poliesportiva")
+    apto302 = _unit(client, "Apto 302 · Bloco B")
+    # Marcos passa a morar também no 302 (junto com a Aline)
+    session.execute(
+        text(
+            "INSERT INTO unit_resident (condominium_id, unit_id, user_id, relation) "
+            "VALUES (:c, :u, :m, 'resident')"
+        ),
+        {"c": "11111111-1111-1111-1111-111111111111", "u": apto302["id"], "m": MARCOS},
+    )
+    session.commit()
+    _set_delinquent(session, apto302)
+
+    for user in (ALINE, MARCOS):
+        blocked = _reserve(client, user, quadra, apto302, _day(3), "09:00")
+        assert blocked.status_code == 403 and error_code(blocked) == "pending_dues", (user, blocked.text)
+
+    # Regularizou: volta a reservar
+    _set_delinquent(session, apto302, False)
+    assert _reserve(client, ALINE, quadra, apto302, _day(3), "09:00").status_code == 201
+
+
+def test_inadimplencia_blocks_editing_reservation(client, session):
+    quadra = _space(client, "Quadra poliesportiva")
+    apto302 = _unit(client, "Apto 302 · Bloco B")
+    reservation = _reserve(client, ALINE, quadra, apto302, _day(3), "09:00").json()
+
+    _set_delinquent(session, apto302)
+    edited = client.patch(
+        url(f"/reservations/{reservation['id']}"), json={"date": _day(4), "start_time": "11:00"}, headers=as_user(ALINE)
+    )
+    assert edited.status_code == 403 and error_code(edited) == "pending_dues"
+    # Cancelar continua permitido
+    canceled = client.post(url(f"/reservations/{reservation['id']}/cancel"), json={}, headers=as_user(ALINE))
+    assert canceled.json()["status"] == "canceled"

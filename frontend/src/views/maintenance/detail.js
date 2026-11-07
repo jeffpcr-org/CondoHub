@@ -5,7 +5,7 @@ import { icon } from '../../icons.js';
 import {
   INCIDENT_STATUS, INCIDENT_STEPS, MONTHS, PRIORITY, REJECTION, hourLabel, isoDateOf, shortDateTime, timeOf, visitLabel,
 } from '../../format.js';
-import { comingSoon, createScreen, errorHandlers, errorView, loadingView, toast, topbar } from '../../ui.js';
+import { autoRefresh, comingSoon, createScreen, errorHandlers, errorView, loadingView, spin, toast, topbar } from '../../ui.js';
 import { incidentTag } from './shared.js';
 
 const STEP_DESC = {
@@ -24,12 +24,15 @@ export default function maintenanceDetail(root, { params: [id] }) {
   let feedback = '';
   let sending = false;
 
-  async function load() {
-    screen.paint(loadingView());
+  async function load({ silent = false } = {}) {
+    if (!silent) screen.paint(loadingView());
     try {
-      inc = await api.incident(id);
+      const next = await api.incident(id);
+      if (silent && inc && next.status !== inc.status) toast(`Status atualizado: ${INCIDENT_STATUS[next.status]?.label || next.status}`);
+      inc = next;
       paint();
     } catch (err) {
+      if (silent) throw err;
       screen.paint(errorView(err, { back: '#/manutencao' }));
     }
   }
@@ -129,7 +132,7 @@ export default function maintenanceDetail(root, { params: [id] }) {
           <label for="m-feedback">Comentário (opcional)</label>
           <textarea id="m-feedback" class="textarea" name="feedback" style="min-height:70px">${feedback}</textarea>
         </div>
-        <button type="button" class="btn btn--primary" data-action="rate" ${rating && !sending ? '' : 'disabled'}>Enviar avaliação</button>
+        <button type="button" class="btn btn--primary" data-action="rate" ${rating && !sending ? '' : 'disabled'}>${sending ? html`${spin()} Enviando…` : 'Enviar avaliação'}</button>
       </div>`;
   }
 
@@ -184,9 +187,9 @@ export default function maintenanceDetail(root, { params: [id] }) {
       paint();
       try {
         inc = await api.rateIncident(inc.id, { rating, feedback: feedback.trim() || null });
-        toast('Obrigado pela avaliação!');
+        toast.success('Obrigado pela avaliação!');
       } catch (err) {
-        toast(err.message);
+        toast.error(err.message);
       }
       sending = false;
       if (screen.alive()) paint();
@@ -196,4 +199,8 @@ export default function maintenanceDetail(root, { params: [id] }) {
     if (e.target.name === 'feedback') feedback = e.target.value;
   });
   load();
+  // A linha do tempo acompanha as decisões do síndico sem recarregar (pausa enquanto avalia).
+  autoRefresh(screen, async () => {
+    if (!sending && !rating && !feedback) await load({ silent: true });
+  });
 }

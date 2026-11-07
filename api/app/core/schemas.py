@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.enums import UnitRelation, UserRole
 
@@ -29,6 +29,7 @@ class UnitOut(Schema):
     code: str
     block: str
     label: str
+    inadimplente: bool = Field(description="Unidade com pendência financeira: os moradores não reservam áreas comuns")
 
 
 class MemberUnitOut(UnitOut):
@@ -41,7 +42,7 @@ class MemberOut(Schema):
     email: str
     role: UserRole
     is_active: bool
-    has_pending_dues: bool
+    has_pending_dues: bool = Field(description="Alguma unidade da pessoa está inadimplente")
     units: list[MemberUnitOut]
 
 

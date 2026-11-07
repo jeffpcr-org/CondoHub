@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { html } from '../html.js';
 import { icon } from '../icons.js';
 import { durationLabel, reservationWhen, spaceScheduleLabel } from '../format.js';
-import { createScreen, errorHandlers, errorView, loadingView, toast, topbar } from '../ui.js';
+import { autoRefresh, createScreen, errorHandlers, errorView, loadingView, spin, toast, topbar } from '../ui.js';
 
 const ADMIN_TAG = html`<span class="tag tag--accent">Admin</span>`;
 
@@ -23,10 +23,11 @@ export default function adminAreas(root) {
   let spaces = [];
   let pending = [];
   let rejecting = null;
+  let reasonDraft = '';
   let busyId = null;
 
-  async function load() {
-    screen.paint(loadingView());
+  async function load({ silent = false } = {}) {
+    if (!silent) screen.paint(loadingView());
     try {
       const me = await api.me();
       const denied = staffOnly(me);
@@ -34,6 +35,7 @@ export default function adminAreas(root) {
       [spaces, pending] = await Promise.all([api.spaces(), api.reservations({ status: ['pending'] })]);
       paint();
     } catch (err) {
+      if (silent) throw err;
       screen.paint(errorView(err));
     }
   }
@@ -67,15 +69,15 @@ export default function adminAreas(root) {
           ? html`
             <div class="field">
               <label for="reason-${r.id}">Motivo da recusa</label>
-              <textarea id="reason-${r.id}" class="textarea" style="min-height:70px" data-reason="${r.id}" placeholder="Ex.: Área reservada para manutenção"></textarea>
+              <textarea id="reason-${r.id}" class="textarea" style="min-height:70px" data-reason="${r.id}" placeholder="Ex.: Área reservada para manutenção" ${busy ? 'disabled' : ''}>${reasonDraft}</textarea>
             </div>
             <div class="request__actions">
-              <button type="button" class="btn btn--danger-solid" data-action="reject" data-id="${r.id}" ${busy ? 'disabled' : ''}>Confirmar recusa</button>
+              <button type="button" class="btn btn--danger-solid" data-action="reject" data-id="${r.id}" ${busy ? 'disabled' : ''}>${busy ? html`${spin()} Recusando…` : 'Confirmar recusa'}</button>
               <button type="button" class="btn btn--ghost" data-action="cancel-reject">Voltar</button>
             </div>`
           : html`
             <div class="request__actions">
-              <button type="button" class="btn btn--primary" data-action="approve" data-id="${r.id}" ${busy ? 'disabled' : ''}>${icon('check', 16, 2.4)} Aprovar</button>
+              <button type="button" class="btn btn--primary" data-action="approve" data-id="${r.id}" ${busy ? 'disabled' : ''}>${busy ? spin() : icon('check', 16, 2.4)} Aprovar</button>
               <button type="button" class="btn btn--danger" data-action="ask-reject" data-id="${r.id}" ${busy ? 'disabled' : ''}>Recusar</button>
             </div>`}
       </div>`;
@@ -111,9 +113,10 @@ export default function adminAreas(root) {
   async function review(id, action) {
     const reason = screen.el.querySelector(`[data-reason="${id}"]`)?.value.trim();
     if (action === 'reject' && !reason) {
-      toast('Informe o motivo da recusa');
+      toast.error('Informe o motivo da recusa');
       return;
     }
+    reasonDraft = reason || '';
     busyId = id;
     paint();
     try {
@@ -121,9 +124,10 @@ export default function adminAreas(root) {
       else await api.rejectReservation(id, reason);
       pending = pending.filter((r) => r.id !== id);
       rejecting = null;
-      toast(action === 'approve' ? 'Reserva aprovada' : 'Reserva recusada');
+      reasonDraft = '';
+      toast.success(action === 'approve' ? 'Reserva aprovada' : 'Reserva recusada');
     } catch (err) {
-      toast(err.message);
+      toast.error(err.message);
     }
     busyId = null;
     if (screen.alive()) paint();
@@ -134,6 +138,7 @@ export default function adminAreas(root) {
     approve: (d) => review(d.id, 'approve'),
     'ask-reject': (d) => {
       rejecting = d.id;
+      reasonDraft = '';
       paint();
       screen.el.querySelector(`[data-reason="${d.id}"]`)?.focus();
     },
@@ -144,4 +149,8 @@ export default function adminAreas(root) {
     reject: (d) => review(d.id, 'reject'),
   });
   load();
+  // Pedidos novos dos moradores aparecem sozinhos (pausa enquanto o síndico recusa um pedido).
+  autoRefresh(screen, async () => {
+    if (!rejecting && !busyId) await load({ silent: true });
+  });
 }

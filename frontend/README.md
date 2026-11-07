@@ -65,7 +65,26 @@ Padrões em `src/config.js`, que podem ser trocados na tela Perfil ou pela URL:
 | `?condominium=` | `11111111-1111-1111-1111-111111111111` |
 | `?mock=1` | desligado |
 
-Para testar a área do administrador, escolha **Roberto Mendes** (síndico) em Perfil. **Paula Rocha** tem pendência financeira e mostra o erro `pending_dues`.
+Para testar a área do administrador, escolha **Roberto Mendes** (síndico) em Perfil. **Paula Rocha** mora numa unidade inadimplente: veja abaixo.
+
+## Bloqueio por inadimplência
+
+Quando todas as unidades do usuário estão inadimplentes (`GET /me` → `units[].inadimplente`):
+
+- a home mostra o aviso "Reserva bloqueada" e o atalho **Reserva de espaço** abre o modal de bloqueio;
+- áreas, data/horário, regras e confirmação abrem o mesmo modal (inclusive por link direto), com o botão de continuar desativado. O modal só sai pelos botões ("Voltar ao início" ou "Ver minhas reservas");
+- se a unidade ficar inadimplente com o fluxo já aberto, a API recusa com `403 pending_dues` e a confirmação mostra o modal, sem criar a reserva;
+- editar uma reserva de unidade inadimplente também abre o modal.
+
+Quem tem mais de uma unidade escolhe na confirmação; a unidade inadimplente aparece marcada "com pendência" e não pode ser usada.
+
+## Integração com a API e feedback
+
+- **Persistência real:** todas as telas leem e gravam pela API; os dados simulados só entram com `?mock=1`.
+- **Carregamento:** listas (minhas reservas, áreas, manutenções) mostram esqueleto enquanto carregam; botões que gravam mostram spinner e ficam desativados; a confirmação da reserva tem a etapa "Enviando".
+- **Listas sempre atualizadas:** depois de reservar ou abrir um chamado, o app leva para a lista com o item novo destacado. As listas de reservas, manutenções, o detalhe e o painel do síndico se atualizam sozinhos (a cada 10–30 s, quando a aba volta a ficar visível e logo depois de qualquer gravação), então aprovações e mudanças de status aparecem sem recarregar a página.
+- **Erros:** os códigos da API viram mensagens amigáveis (ex.: `slot_taken` → "Este horário já foi reservado", com opção de escolher outro). Queda de rede, tempo esgotado (20 s) e erro 5xx também viram mensagem em português com "Tentar novamente". Uma falha inesperada mostra aviso, sem deixar a tela em branco.
+- **Toasts:** verde para sucesso, vermelho para erro (`toast.success` / `toast.error` em `ui.js`).
 
 ## Estrutura
 
@@ -76,7 +95,8 @@ frontend/
 ├── maintenance.css     telas de manutenção e painel web do síndico
 └── src/
     ├── main.js         roteador por hash
-    ├── api.js          cliente da API (X-User-Id, erros {code, message})
+    ├── api.js          cliente da API (X-User-Id, erros {code, message}, timeout, evento condohub:changed)
+    ├── delinquency.js  regra de inadimplência no fluxo de reserva (aviso e modal de bloqueio)
     ├── mock.js         API simulada para o modo demonstração (reservas)
     ├── mock-maintenance.js  API simulada: manutenção, prestadores e preventivas
     ├── config.js       endereço da API, condomínio e usuário
@@ -84,6 +104,6 @@ frontend/
     ├── format.js       datas em pt-BR no fuso do condomínio
     ├── html.js         template de HTML com escape automático
     ├── icons.js        ícones de traço do design
-    ├── ui.js           peças compartilhadas (cabeçalho, estados, menu)
+    ├── ui.js           peças compartilhadas (cabeçalho, estados, menu, modal, toasts, esqueleto, autoRefresh)
     └── views/          uma tela por arquivo (manutenção em views/maintenance/)
 ```

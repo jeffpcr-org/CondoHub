@@ -3,7 +3,7 @@ import { api, fileHref } from '../api.js';
 import { html } from '../html.js';
 import { SPACE_ICONS, icon } from '../icons.js';
 import { dateTimeLabel, durationLabel, fileSizeLabel, hhmm } from '../format.js';
-import { createScreen, errorHandlers, errorView, loadingView, switchButton, toast, topbar } from '../ui.js';
+import { createScreen, errorHandlers, errorView, loadingView, switchButton, toast, topbar, spin } from '../ui.js';
 import { staffOnly } from './admin-areas.js';
 
 const DURATIONS = [60, 120, 180, 240];
@@ -22,7 +22,6 @@ function toForm(space) {
     max_per_unit: space?.max_per_unit ?? 3,
     booking_horizon_days: space?.booking_horizon_days ?? 90,
     requires_terms: space?.requires_terms ?? true,
-    block_if_pending: space?.block_if_pending ?? true,
   };
 }
 
@@ -41,7 +40,6 @@ function toPayload(f) {
     max_per_unit: Number(f.max_per_unit),
     booking_horizon_days: Number(f.booking_horizon_days),
     requires_terms: f.requires_terms,
-    block_if_pending: f.block_if_pending,
   };
 }
 
@@ -212,7 +210,7 @@ export default function adminEditArea(root, { params: [id] }) {
             </div>
           </div>
           ${switchRow('requires_terms', 'Exigir aceite das regras', 'O morador lê e aceita o regulamento antes de reservar.')}
-          ${switchRow('block_if_pending', 'Bloquear com pendências', 'Unidades com pendência financeira não reservam.')}
+          <div class="notice" style="margin:0">${icon('info', 18)}<div>Unidades inadimplentes não reservam nenhuma área. A regra vale para todo o condomínio e não depende desta configuração.</div></div>
         </section>
 
         <section class="card panel">
@@ -223,7 +221,7 @@ export default function adminEditArea(root, { params: [id] }) {
         ${error ? html`<div class="notice notice--danger" role="alert">${icon('alert', 18)}<div>${error}</div></div>` : ''}
       </main>
       <footer class="footer">
-        <button type="button" class="btn btn--primary" data-action="save" ${saving ? 'disabled' : ''}>${saving ? 'Salvando…' : isNew ? 'Cadastrar área' : 'Salvar alterações'}</button>
+        <button type="button" class="btn btn--primary" data-action="save" ${saving ? 'disabled' : ''}>${saving ? html`${spin()} Salvando…` : isNew ? 'Cadastrar área' : 'Salvar alterações'}</button>
         <a class="btn btn--text" href="#/admin/areas">Descartar</a>
       </footer>`);
   }
@@ -237,7 +235,6 @@ export default function adminEditArea(root, { params: [id] }) {
     ...errorHandlers(load),
     'toggle-is_active': toggle('is_active'),
     'toggle-requires_terms': toggle('requires_terms'),
-    'toggle-block_if_pending': toggle('block_if_pending'),
     'toggle-doc': () => {
       doc.open = !doc.open;
       paint();
@@ -266,13 +263,13 @@ export default function adminEditArea(root, { params: [id] }) {
       try {
         if (isNew) {
           const created = await api.createSpace(toPayload(form));
-          toast('Área cadastrada');
+          toast.success('Área cadastrada');
           location.replace(`#/admin/areas/${created.id}`);
           return;
         }
         space = await api.updateSpace(space.id, toPayload(form));
         form = toForm(space);
-        toast('Alterações salvas');
+        toast.success('Alterações salvas');
         location.hash = '#/admin/areas';
       } catch (err) {
         error = err.message;
@@ -297,7 +294,7 @@ export default function adminEditArea(root, { params: [id] }) {
         });
         space = await api.space(space.id);
         doc = { open: false, file_url: '', file_size_bytes: '', summary: space.rules_document?.summary || '' };
-        toast(`Regulamento versão ${space.rules_document.version} publicado`);
+        toast.success(`Regulamento versão ${space.rules_document.version} publicado`);
       } catch (err) {
         error = err.message;
       }

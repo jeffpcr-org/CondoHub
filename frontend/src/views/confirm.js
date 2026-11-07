@@ -1,10 +1,11 @@
 // Confirmar reserva (Confirmacao.dc.html): resumo → enviando → sucesso ou erro.
-import { api } from '../api.js';
+import { api, clearCache } from '../api.js';
 import { html } from '../html.js';
 import { icon } from '../icons.js';
 import { clearDraft, currentDraft } from '../draft.js';
 import { STATUS, dateLongLabel, hhmm } from '../format.js';
-import { createScreen, errorHandlers, errorView, loadingView, topbar, wait } from '../ui.js';
+import { createScreen, errorHandlers, errorView, loadingView, toast, topbar, wait } from '../ui.js';
+import { bookableUnits, delinquencyNotice, guardReservationFlow, isDelinquent, showDelinquencyModal } from '../delinquency.js';
 
 // Textos por `code` de erro da API (ver POST /reservations na documentação).
 function errorCopy(err, draft) {
@@ -40,7 +41,7 @@ function errorCopy(err, draft) {
       secondary: { label: 'Ler o regulamento', href: `#/reservar/${draft.spaceId}/regras` },
     },
     limit_reached: { title: 'Limite de reservas atingido', text: err.message, secondary: { label: 'Ver minhas reservas', href: '#/reservas' } },
-    pending_dues: { title: 'Há pendências financeiras', text: `${err.message}. Regularize com a administração para reservar esta área.`, secondary: home },
+    pending_dues: { title: 'Há pendências financeiras', text: `${err.message}.`, secondary: home },
     date_in_past: { title: 'Esse horário já passou', text: err.message, secondary: pick },
     beyond_horizon: { title: 'Data fora do prazo', text: err.message, secondary: pick },
     invalid_slot: { title: 'Horário inválido', text: err.message, secondary: pick },
@@ -72,8 +73,9 @@ export default function confirm(root) {
     screen.paint(loadingView());
     try {
       me = await api.me();
-      unitId = draft.unitId || me.units[0]?.id || null;
+      unitId = draft.unitId || bookableUnits(me)[0]?.id || me.units[0]?.id || null;
       paint();
+      guardReservationFlow(me, unitId);
     } catch (err) {
       screen.paint(errorView(err, { back: '#/areas' }));
     }
@@ -92,6 +94,8 @@ export default function confirm(root) {
   function summary() {
     const back = editing ? `#/reservar/${draft.spaceId}` : draft.accepted ? `#/reservar/${draft.spaceId}/regras` : `#/reservar/${draft.spaceId}`;
     const units = me.units;
+    const selectedUnit = units.find((u) => u.id === unitId);
+    const blocked = isDelinquent(selectedUnit);
     return html`
       ${topbar({ back, title: editing ? 'Confirmar alteração' : 'Confirmar reserva' })}
       <p class="lede" style="margin:0">Revise os dados antes de enviar sua solicitação</p>
@@ -108,21 +112,23 @@ export default function confirm(root) {
               <div class="summary__row">${icon('home', 18)}<div style="flex:1">
                 <label class="summary__label" for="unit">Unidade</label>
                 <select id="unit" class="field-select" data-change="unit">
-                  ${units.map((u) => html`<option value="${u.id}" ${u.id === unitId ? 'selected' : ''}>${u.label}</option>`)}
+                  ${units.map((u) => html`<option value="${u.id}" ${u.id === unitId ? 'selected' : ''}>${u.label}${isDelinquent(u) ? ' — com pendência' : ''}</option>`)}
                 </select>
               </div></div>`
             : !editing && units[0]
               ? html`<div class="summary__row">${icon('home', 18)}<div><div class="summary__label">Unidade</div><div class="summary__value">${units[0].label}</div></div></div>`
               : ''}
         </div>
-        ${!editing && !unitId
+        ${blocked
+          ? delinquencyNotice([selectedUnit])
+          : !editing && !unitId
           ? html`<div class="notice notice--warn">${icon('alert', 18)}<div>Seu usuário não está vinculado a nenhuma unidade, por isso não pode reservar. Troque de usuário em Perfil.</div></div>`
           : html`<div class="notice">${icon('info', 18)}<div>${editing
             ? 'Ao confirmar, a alteração volta para análise da administração. Você poderá acompanhar o status em "Minhas reservas".'
             : html`Ao confirmar, enviaremos sua <strong>solicitação de reserva</strong> para a administração. Você poderá acompanhar o status em "Minhas reservas".`}</div></div>`}
       </main>
       <footer class="footer footer--plain">
-        <button type="button" class="btn btn--primary" data-action="submit" ${!editing && !unitId ? 'disabled' : ''}>
+        <button type="button" class="btn btn--primary" data-action="submit" ${(!editing && !unitId) || blocked ? 'disabled' : ''}>
           ${icon('check', 18, 2.4)} ${editing ? 'Confirmar alteração' : 'Confirmar e enviar solicitação'}
         </button>
         <a class="btn btn--text" href="${back}">Revisar dados</a>
@@ -148,8 +154,8 @@ export default function confirm(root) {
         ${details(result.status === 'pending' ? 'Pendente de aprovação' : status)}
       </div>
       <footer class="footer footer--plain">
-        <a class="btn btn--primary" href="#/reservas/${result.id}">Ver reserva</a>
-        <a class="btn btn--text" href="#/">Voltar ao início</a>
+        <a class="btn btn--primary" href="#/reservas?nova=${result.id}">Ver minhas reservas</a>
+        <a class="btn btn--text" href="#/reservas/${result.id}">Detalhes desta reserva</a>
       </footer>`;
   }
 
@@ -158,7 +164,7 @@ export default function confirm(root) {
     return html`
       <div class="result">
         <div class="result__badge result__badge--error">${icon('x', 34, 2.4)}</div>
-        <h1 class="result__title" style="margin:0">${copy.title}</h1>
+        <h1 class="result__title" style="margin:0" role="alert">${copy.title}</h1>
         <div class="result__text">${copy.text}</div>
         ${details('Não concluída')}
       </div>
@@ -173,6 +179,7 @@ export default function confirm(root) {
   }
 
   async function submit() {
+    if (guardReservationFlow(me, unitId)) return;
     phase = 'processing';
     paint();
     const body = { date: draft.date, start_time: draft.mode === 'full_day' ? null : draft.startTime };
@@ -192,7 +199,19 @@ export default function confirm(root) {
       result = res;
       phase = 'success';
       clearDraft();
+      toast.success(editing ? 'Alteração enviada para análise' : 'Reserva registrada');
     } catch (err) {
+      if (err.code === 'pending_dues') {
+        // A unidade ficou inadimplente depois de o app carregar: bloqueia com o modal e
+        // volta ao resumo (a reserva não foi criada).
+        clearCache();
+        const unit = me.units.find((u) => u.id === (editing ? draft.unitId : unitId));
+        if (unit) unit.inadimplente = true;
+        phase = 'summary';
+        if (screen.alive()) paint();
+        showDelinquencyModal({ units: unit ? [unit] : [], message: err.message });
+        return;
+      }
       failure = err;
       phase = 'error';
     }
@@ -208,7 +227,10 @@ export default function confirm(root) {
     },
   });
   screen.el.addEventListener('change', (e) => {
-    if (e.target.dataset.change === 'unit') unitId = e.target.value;
+    if (e.target.dataset.change !== 'unit') return;
+    unitId = e.target.value;
+    paint();
+    guardReservationFlow(me, unitId);
   });
   load();
 }

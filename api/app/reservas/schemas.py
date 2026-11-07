@@ -50,7 +50,6 @@ class SpaceFields(Schema):
     max_per_unit: int = Field(3, ge=1, le=10)
     booking_horizon_days: int = Field(90, gt=0)
     requires_terms: bool = False
-    block_if_pending: bool = False
     is_active: bool = True
 
 
@@ -71,7 +70,6 @@ class SpaceUpdate(Schema):
     max_per_unit: int | None = Field(None, ge=1, le=10)
     booking_horizon_days: int | None = Field(None, gt=0)
     requires_terms: bool | None = None
-    block_if_pending: bool | None = None
     is_active: bool | None = None
 
 

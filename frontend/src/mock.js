@@ -8,7 +8,7 @@ import { maintenanceRoutes, seedMaintenance } from './mock-maintenance.js';
 
 const TZ = 'America/Sao_Paulo';
 const OFFSET = '-03:00'; // São Paulo não tem horário de verão desde 2019
-const STORE_KEY = 'condohub.mock.v2';
+const STORE_KEY = 'condohub.mock.v3'; // v3: inadimplência na unidade
 
 const U = {
   aline: 'aaaaaaaa-0000-0000-0000-000000000001',
@@ -48,14 +48,15 @@ const fromMinutes = (m) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}:00`;
 
 function seed() {
   const today = todayIso();
-  const unit = (code, block) => ({ id: uuid(), code, block, label: `Apto ${code} ${block}` });
-  const units = [unit('101', 'A'), unit('104', 'A'), unit('210', 'A'), unit('302', 'B'), unit('305', 'B')];
+  const unit = (code, block, inadimplente = false) => ({ id: uuid(), code, block, label: `Apto ${code} · Bloco ${block}`, inadimplente });
+  // 210 A (Paula) está inadimplente, como em db/03_demo.sql
+  const units = [unit('101', 'A'), unit('104', 'A'), unit('210', 'A', true), unit('302', 'B'), unit('305', 'B')];
   const byCode = (code) => units.find((u) => u.code === code);
 
   const space = (name, description, capacity, icon, mode, opens, closes, slot) => ({
     id: uuid(), name, description, capacity, icon, booking_mode: mode,
     opens_at: opens ? `${opens}:00` : null, closes_at: closes ? `${closes}:00` : null, slot_minutes: slot,
-    max_per_unit: 3, booking_horizon_days: 90, requires_terms: true, block_if_pending: true, is_active: true,
+    max_per_unit: 3, booking_horizon_days: 90, requires_terms: true, is_active: true,
   });
   const spaces = [
     space('Salão de festas', 'Até 80 pessoas · dia todo', 80, 'sparkle', 'full_day'),
@@ -262,7 +263,7 @@ function reservationOut(r) {
   const user = member(r.requested_by);
   return {
     id: r.id, space: { id: space.id, name: space.name }, booking_mode: space.booking_mode,
-    unit: { id: unit.id, code: unit.code, block: unit.block, label: unit.label },
+    unit: { id: unit.id, code: unit.code, block: unit.block, label: unit.label, inadimplente: Boolean(unit.inadimplente) },
     requested_by: { id: user.user_id, name: user.name },
     start_datetime: r.start_datetime, end_datetime: r.end_datetime, status: r.status,
     reviewed_at: r.reviewed_at, rejection_reason: r.rejection_reason, canceled_at: r.canceled_at,
@@ -289,16 +290,21 @@ function notify(userIds, kind, title, body, reservationId) {
 }
 export const managers = () => db.members.filter((m) => m.role === 'manager' || m.role === 'admin').map((m) => m.user_id);
 
+// Mesma regra da API: a flag fica na unidade e vale para todos os moradores, em qualquer área.
+function checkUnitNotDelinquent(unitId) {
+  if (db.units.find((u) => u.id === unitId)?.inadimplente) {
+    throw new MockError(403, 'pending_dues', 'A unidade tem pendências financeiras; regularize com a administração para reservar');
+  }
+}
+
 function createReservation(userId, data) {
   requireUser(userId);
   const space = getSpace(data.space_id);
-  const period = resolvePeriod(space, data.date, data.start_time);
   const who = member(userId);
   if (!who.is_active) throw new MockError(422, 'user_inactive', 'Usuário inativo não pode reservar');
   if (!who.units.some((u) => u.id === data.unit_id)) throw new MockError(422, 'unit_not_linked', 'Você não está vinculado a esta unidade');
-  if (space.block_if_pending && who.has_pending_dues) {
-    throw new MockError(422, 'pending_dues', 'Há pendências financeiras; esta área não aceita reserva com pendência');
-  }
+  checkUnitNotDelinquent(data.unit_id);
+  const period = resolvePeriod(space, data.date, data.start_time);
   checkPeriod(space, period);
   const future = db.reservations.filter((r) => r.unit_id === data.unit_id && r.space_id === space.id && ACTIVE.includes(r.status) && ms(r.start_datetime) > Date.now());
   if (future.length >= space.max_per_unit) {
@@ -366,7 +372,7 @@ const ROUTES = [
     .map(spaceOut)],
   ['POST', /^\/spaces$/, ({ body }) => {
     checkName(body.name);
-    const s = { id: uuid(), max_per_unit: 3, booking_horizon_days: 90, requires_terms: false, block_if_pending: false, is_active: true, ...spaceFields(body) };
+    const s = { id: uuid(), max_per_unit: 3, booking_horizon_days: 90, requires_terms: false, is_active: true, ...spaceFields(body) };
     db.spaces.push(s);
     return spaceOut(s);
   }],
@@ -410,6 +416,7 @@ const ROUTES = [
   ['PATCH', /^\/reservations\/([\w-]+)$/, ({ m, body }) => {
     const r = getReservation(m[1]);
     requireActiveFuture(r, 'editable');
+    checkUnitNotDelinquent(r.unit_id);
     const space = getSpace(r.space_id);
     const period = resolvePeriod(space, body.date, body.start_time);
     checkPeriod(space, period, r.id);

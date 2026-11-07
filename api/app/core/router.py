@@ -50,7 +50,14 @@ def _members(ctx, user_id: uuid.UUID | None = None) -> list[MemberOut]:
         .order_by(Unit.block, Unit.code)
     ):
         units.setdefault(ur.user_id, []).append(
-            MemberUnitOut(id=unit.id, code=unit.code, block=unit.block, label=unit.label, relation=ur.relation)
+            MemberUnitOut(
+                id=unit.id,
+                code=unit.code,
+                block=unit.block,
+                label=unit.label,
+                inadimplente=unit.inadimplente,
+                relation=ur.relation,
+            )
         )
 
     return [
@@ -60,7 +67,7 @@ def _members(ctx, user_id: uuid.UUID | None = None) -> list[MemberOut]:
             email=user.email,
             role=member.role,
             is_active=member.is_active and user.is_active,
-            has_pending_dues=member.has_pending_dues,
+            has_pending_dues=any(u.inadimplente for u in units.get(member.user_id, [])),
             units=units.get(member.user_id, []),
         )
         for member, user in rows

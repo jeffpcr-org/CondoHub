@@ -1,5 +1,6 @@
 // Ponto de entrada: roteador por hash (#/caminho?query).
-import { api } from './api.js';
+import { ApiError, api } from './api.js';
+import { errorHandlers, errorView, toast } from './ui.js';
 import home from './views/home.js';
 import areas from './views/areas.js';
 import calendar from './views/calendar.js';
@@ -56,12 +57,39 @@ function route() {
     if (match) {
       root.classList.toggle('app--wide', Boolean(options.wide));
       document.body.classList.toggle('is-wide', Boolean(options.wide));
-      view(root, { params: match.slice(1), query });
+      try {
+        view(root, { params: match.slice(1), query });
+      } catch (err) {
+        showCrash(err);
+      }
       return;
     }
   }
   location.replace('#/');
 }
+
+// Falha inesperada ao montar a tela: mostra a tela de erro com "Tentar novamente" em vez de
+// deixar o app em branco.
+function showCrash(err) {
+  console.error(err);
+  root.innerHTML = '<div class="screen"></div>';
+  const el = root.firstElementChild;
+  el.innerHTML = String(errorView({ message: 'Algo inesperado aconteceu nesta tela.' }, { back: '#/' }));
+  const handlers = errorHandlers(route);
+  el.addEventListener('click', (event) => {
+    const target = event.target.closest('[data-action]');
+    if (target && handlers[target.dataset.action]) handlers[target.dataset.action]();
+  });
+}
+
+// Rede de segurança: promessa rejeitada sem tratamento (ex.: ação de botão que falhou)
+// vira um aviso amigável, sem quebrar a tela atual.
+window.addEventListener('unhandledrejection', (event) => {
+  console.error(event.reason);
+  const friendly = event.reason instanceof ApiError ? event.reason.message : null;
+  toast.error(friendly || 'Não foi possível concluir a ação. Tente novamente.');
+  event.preventDefault();
+});
 
 // O fuso do condomínio vale para todas as datas (api.condominium() o registra em format.js).
 api.condominium().catch(() => {});

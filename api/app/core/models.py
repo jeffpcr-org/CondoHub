@@ -37,7 +37,6 @@ class CondominiumUser(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
     role: Mapped[UserRole] = mapped_column(pg_enum(UserRole, "user_role"))
     is_active: Mapped[bool] = mapped_column(server_default="true")
-    has_pending_dues: Mapped[bool] = mapped_column(server_default="false")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -48,6 +47,8 @@ class Unit(Base):
     condominium_id: Mapped[uuid.UUID]
     code: Mapped[str]
     block: Mapped[str]
+    # Pendência financeira da unidade: bloqueia reservas de todos os moradores dela.
+    inadimplente: Mapped[bool] = mapped_column(server_default="false")
 
     @property
     def label(self) -> str:
