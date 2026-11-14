@@ -134,6 +134,9 @@ Os testes recriam o banco `condohub_test` a partir de `db/01`, `02` e `03` e nã
   | Marcos Lima (Apto 104 A) | morador | `aaaaaaaa-0000-0000-0000-000000000003` |
   | Paula Rocha (Apto 210 A) | moradora de unidade **inadimplente** | `aaaaaaaa-0000-0000-0000-000000000004` |
 
+- **Decisões do painel do síndico** (colocar em análise, aprovar, recusar, atribuir responsável e agendar manutenção avulsa) exigem que o `X-User-Id` seja síndico ou admin do condomínio. Se não for, a resposta é `403` com `manager_required`. Use o Roberto (`...0002`). Não é autenticação: só garante que o autor gravado (`reviewed_by`, linha do tempo) é um administrador.
+- `GET /incidents` aceita `status` (repetível) e os demais filtros, além de `sort` (`created_at`, `due_at`, `priority`, `scheduled_start_at`, `updated_at`, `code`), `order` (`asc`/`desc`), `limit` e `offset`. O total filtrado vem no cabeçalho `X-Total-Count`.
+- `POST /incidents/{id}/assignment` troca o prestador ou o funcionário responsável de uma manutenção aprovada ou em execução. A primeira atribuição acontece em `/approve`.
 - Todas as rotas de dados ficam sob `/condominiums/{condominium_id}`. Condomínio de demonstração: `11111111-1111-1111-1111-111111111111`.
 - Erros sempre no formato `{"error": {"code": "slot_taken", "message": "Este horário já foi reservado"}}`. O `code` é estável e serve para escolher a tela; a lista de cada rota está na documentação.
 - Fotos e PDFs entram como endereço (`file_url`); o upload de arquivos fica fora da POC.

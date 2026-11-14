@@ -145,9 +145,18 @@ class ApproveIn(Schema):
     note: str | None = Field(None, description="Texto da etapa na linha do tempo; padrão: 'Prioridade alta. Responsável: X.'")
 
 
+class AssignIn(Schema):
+    """Troca do responsável (prestador externo ou funcionário) de uma ocorrência aprovada ou em execução."""
+
+    assigned_provider_id: uuid.UUID
+    scheduled_start_at: datetime | None = Field(None, description="Omitido: mantém a visita já marcada")
+    scheduled_end_at: datetime | None = Field(None, description="Omitido: mantém a visita já marcada")
+    note: str | None = Field(None, description="Motivo da troca, registrado na linha do tempo")
+
+
 class RejectIncidentIn(Schema):
     reason: IncidentRejection
-    note: str = Field(min_length=1, description="Justificativa exibida ao morador")
+    note: str = Field(min_length=1, pattern=r"\S", description="Justificativa obrigatória, exibida ao morador")
     related_incident_id: uuid.UUID | None = Field(None, description="Obrigatório com reason = already_scheduled")
 
 

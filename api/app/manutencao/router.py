@@ -2,8 +2,8 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
-from sqlalchemy import or_, select
+from fastapi import APIRouter, Query, Response
+from sqlalchemy import func, or_, select
 
 from app.context import CtxDep
 from app.enums import (
@@ -25,6 +25,7 @@ from app.manutencao.models import (
 )
 from app.manutencao.schemas import (
     ApproveIn,
+    AssignIn,
     AttachmentCreate,
     AttachmentOut,
     CalendarOut,
@@ -60,6 +61,14 @@ INCIDENTS = "Manutenção · ocorrências"
 HISTORY = "Manutenção · histórico"
 PROVIDERS = "Manutenção · prestadores"
 PREVENTIVE = "Manutenção · preventivas"
+INCIDENT_SORT = {
+    "created_at": Incident.created_at,
+    "due_at": Incident.due_at,
+    "priority": Incident.priority,
+    "scheduled_start_at": Incident.scheduled_start_at,
+    "updated_at": Incident.updated_at,
+    "code": Incident.code,
+}
 MONTH = Annotated[str, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", examples=["2026-11"])]
 
 
@@ -132,11 +141,17 @@ def update_location(ctx: CtxDep, location_id: uuid.UUID, data: NamedItemUpdate):
     summary="Listar ocorrências",
     description=(
         "Painel do síndico e lista do morador. `mine=true` traz só as abertas pelo usuário do X-User-Id; "
-        "`open=true` exclui done/rejected."
+        "`open=true` exclui done/rejected.\n\n"
+        "**Paginação:** `limit` e `offset`. O total de registros que atendem aos filtros vem no cabeçalho "
+        "`X-Total-Count`.\n\n"
+        "**Ordenação:** `sort` (`created_at`, `due_at`, `priority`, `scheduled_start_at`, `updated_at`, `code`) e "
+        "`order` (`asc`/`desc`). Valores vazios ficam sempre no fim; o desempate é pela abertura mais recente (protocolo maior)."
     ),
+    responses={200: {"headers": {"X-Total-Count": {"description": "Total que atende aos filtros", "schema": {"type": "integer"}}}}},
 )
 def list_incidents(
     ctx: CtxDep,
+    response: Response,
     mine: bool = False,
     open_: Annotated[bool | None, Query(alias="open")] = None,
     status: Annotated[list[IncidentStatus] | None, Query()] = None,
@@ -148,9 +163,12 @@ def list_incidents(
     provider_id: uuid.UUID | None = None,
     created_from: datetime | None = None,
     created_to: datetime | None = None,
-    limit: Annotated[int, Query(le=500)] = 200,
+    sort: Literal["created_at", "due_at", "priority", "scheduled_start_at", "updated_at", "code"] = "created_at",
+    order: Literal["asc", "desc"] = "desc",
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    query = service.incident_select(ctx).order_by(Incident.created_at.desc()).limit(limit)
+    query = service.incident_select(ctx)
     if mine:
         query = query.where(Incident.requested_by_user_id == ctx.require_user())
     if open_ is True:
@@ -178,6 +196,13 @@ def list_incidents(
         query = query.where(Incident.created_at >= created_from)
     if created_to:
         query = query.where(Incident.created_at < created_to)
+
+    total = ctx.db.scalar(select(func.count()).select_from(query.with_only_columns(Incident.id).subquery()))
+    response.headers["X-Total-Count"] = str(total)
+
+    column = INCIDENT_SORT[sort]
+    key = column.asc() if order == "asc" else column.desc()
+    query = query.order_by(key.nulls_last(), Incident.created_at.desc(), Incident.code.desc()).limit(limit).offset(offset)
     return [service.to_out(row) for row in ctx.db.execute(query)]
 
 
@@ -204,7 +229,7 @@ def create_incident(ctx: CtxDep, data: IncidentCreate):
     status_code=201,
     tags=[INCIDENTS],
     summary="Agendar manutenção avulsa (síndico)",
-    description="Nasce como `approved`, sem passar por análise.",
+    description="Nasce como `approved`, sem passar por análise. Exige X-User-Id de síndico/admin (`manager_required`).",
 )
 def create_scheduled_incident(ctx: CtxDep, data: ScheduledIncidentCreate):
     return service.incident_detail(ctx, service.create_scheduled_incident(ctx, data).id)
@@ -226,7 +251,7 @@ def get_incident(ctx: CtxDep, incident_id: uuid.UUID):
     response_model=IncidentDetail,
     tags=[INCIDENTS],
     summary="Colocar em análise",
-    description="submitted → under_review. Chamar ao abrir a solicitação no painel, antes de aprovar.",
+    description="submitted → under_review. Chamar ao abrir a solicitação no painel, antes de aprovar. Exige X-User-Id de síndico/admin (`manager_required`).",
 )
 def review_incident(ctx: CtxDep, incident_id: uuid.UUID):
     service.review_incident(ctx, service.get_incident(ctx, incident_id))
@@ -238,7 +263,10 @@ def review_incident(ctx: CtxDep, incident_id: uuid.UUID):
     response_model=IncidentDetail,
     tags=[INCIDENTS],
     summary="Aprovar e atribuir",
-    description="under_review → approved. O prazo (due_at) é calculado pela prioridade.",
+    description=(
+        "under_review → approved. O prazo (due_at) é calculado pela prioridade. "
+        "Exige X-User-Id de síndico/admin (`manager_required`), gravado como `reviewed_by`."
+    ),
 )
 def approve_incident(ctx: CtxDep, incident_id: uuid.UUID, data: ApproveIn):
     service.approve_incident(ctx, service.get_incident(ctx, incident_id), data)
@@ -250,10 +278,31 @@ def approve_incident(ctx: CtxDep, incident_id: uuid.UUID, data: ApproveIn):
     response_model=IncidentDetail,
     tags=[INCIDENTS],
     summary="Recusar e notificar morador",
-    description="submitted/under_review → rejected. Com `already_scheduled`, informe `related_incident_id`.",
+    description=(
+        "submitted/under_review → rejected. A justificativa (`note`) é obrigatória e não pode ser vazia. "
+        "Com `already_scheduled`, informe `related_incident_id`. "
+        "Exige X-User-Id de síndico/admin (`manager_required`), gravado como `reviewed_by`."
+    ),
 )
 def reject_incident(ctx: CtxDep, incident_id: uuid.UUID, data: RejectIncidentIn):
     service.reject_incident(ctx, service.get_incident(ctx, incident_id), data)
+    return service.incident_detail(ctx, incident_id)
+
+
+@router.post(
+    "/incidents/{incident_id}/assignment",
+    response_model=IncidentDetail,
+    tags=[INCIDENTS],
+    summary="Atribuir ou trocar responsável",
+    description=(
+        "Vincula um prestador externo ou funcionário ao protocolo de uma manutenção `approved` ou `in_progress`, "
+        "sem mudar o status. A primeira atribuição é feita em `/approve`. A troca entra na linha do tempo e o "
+        "morador é notificado. Exige X-User-Id de síndico/admin (`manager_required`). Outros erros: "
+        "`not_assignable` (status), `already_assigned`, `rule_violation` (prestador inativo ou sem a especialidade)."
+    ),
+)
+def assign_incident(ctx: CtxDep, incident_id: uuid.UUID, data: AssignIn):
+    service.assign_incident(ctx, service.get_incident(ctx, incident_id), data)
     return service.incident_detail(ctx, incident_id)
 
 

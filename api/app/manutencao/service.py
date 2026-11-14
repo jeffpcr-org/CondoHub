@@ -39,6 +39,7 @@ from app.manutencao.models import (
 )
 from app.manutencao.schemas import (
     ApproveIn,
+    AssignIn,
     AttachmentOut,
     CalendarEvent,
     CalendarOut,
@@ -295,7 +296,7 @@ def create_resident_incident(ctx: Ctx, data: IncidentCreate) -> Incident:
 
 
 def create_scheduled_incident(ctx: Ctx, data: ScheduledIncidentCreate) -> Incident:
-    user_id = ctx.require_user()
+    user_id = ctx.require_manager()
     _check_catalog(ctx, data.location_id, data.maintenance_type_id)
     ctx.status_note("Manutenção agendada pelo síndico.")
     inc = Incident(
@@ -310,11 +311,13 @@ def create_scheduled_incident(ctx: Ctx, data: ScheduledIncidentCreate) -> Incide
 
 
 def review_incident(ctx: Ctx, inc: Incident) -> Incident:
+    ctx.require_manager()
     _transition(ctx, inc, IncidentStatus.under_review)
     return _save(ctx, inc)
 
 
 def approve_incident(ctx: Ctx, inc: Incident, data: ApproveIn) -> Incident:
+    reviewer_id = ctx.require_manager()
     provider = _get(ctx, ServiceProvider, data.assigned_provider_id, "Prestador")
     note = data.note or f"Prioridade {PRIORITY_LABEL[data.priority]}. Responsável: {provider.name}."
     _transition(ctx, inc, IncidentStatus.approved, note)
@@ -322,7 +325,7 @@ def approve_incident(ctx: Ctx, inc: Incident, data: ApproveIn) -> Incident:
     inc.assigned_provider_id = provider.id
     inc.scheduled_start_at = data.scheduled_start_at
     inc.scheduled_end_at = data.scheduled_end_at
-    inc.reviewed_by_user_id = ctx.require_user()
+    inc.reviewed_by_user_id = reviewer_id
     inc.reviewed_at = ctx.now()
     _save(ctx, inc)
     notify(ctx, [inc.requested_by_user_id], "incident_approved", f"Solicitação {inc.code} aprovada", note, incident_id=inc.id)
@@ -330,20 +333,68 @@ def approve_incident(ctx: Ctx, inc: Incident, data: ApproveIn) -> Incident:
 
 
 def reject_incident(ctx: Ctx, inc: Incident, data: RejectIncidentIn) -> Incident:
+    reviewer_id = ctx.require_manager()
     if data.related_incident_id is not None:
         related = get_incident(ctx, data.related_incident_id)
         if related.location_id != inc.location_id or related.id == inc.id:
             raise AppError(422, "invalid_related_incident", "A manutenção relacionada deve ser de outro registro no mesmo local")
     elif data.reason == IncidentRejection.already_scheduled:
         raise AppError(422, "related_incident_required", "Informe a manutenção já agendada")
-    _transition(ctx, inc, IncidentStatus.rejected, data.note)
+    note = data.note.strip()
+    _transition(ctx, inc, IncidentStatus.rejected, note)
     inc.rejection_reason = data.reason
-    inc.rejection_note = data.note
+    inc.rejection_note = note
     inc.related_incident_id = data.related_incident_id
-    inc.reviewed_by_user_id = ctx.require_user()
+    inc.reviewed_by_user_id = reviewer_id
     inc.reviewed_at = ctx.now()
     _save(ctx, inc)
-    notify(ctx, [inc.requested_by_user_id], "incident_rejected", f"Solicitação {inc.code} recusada", data.note, incident_id=inc.id)
+    notify(ctx, [inc.requested_by_user_id], "incident_rejected", f"Solicitação {inc.code} recusada", note, incident_id=inc.id)
+    return inc
+
+
+ASSIGNABLE_STATUSES = {IncidentStatus.approved, IncidentStatus.in_progress}
+
+
+def assign_incident(ctx: Ctx, inc: Incident, data: AssignIn) -> Incident:
+    """Vincula outro responsável ao protocolo sem mudar o status.
+
+    A atribuição inicial acontece na aprovação (o banco exige responsável em approved). Esta
+    rota cobre a troca depois disso. O banco confere se o prestador está ativo e atende o tipo.
+    """
+    user_id = ctx.require_manager()
+    if inc.status not in ASSIGNABLE_STATUSES:
+        raise AppError(
+            409, "not_assignable", "Só é possível trocar o responsável de manutenções aprovadas ou em execução"
+        )
+    provider = _get(ctx, ServiceProvider, data.assigned_provider_id, "Prestador")
+    previous = ctx.db.get(ServiceProvider, inc.assigned_provider_id) if inc.assigned_provider_id else None
+    if previous is not None and previous.id == provider.id and "scheduled_start_at" not in data.model_fields_set \
+            and "scheduled_end_at" not in data.model_fields_set:
+        raise AppError(409, "already_assigned", f"{provider.name} já é o responsável por esta manutenção")
+
+    inc.assigned_provider_id = provider.id
+    for field in ("scheduled_start_at", "scheduled_end_at"):
+        if field in data.model_fields_set:
+            setattr(inc, field, getattr(data, field))
+    _save(ctx, inc)
+
+    change = f"Responsável: {provider.name}." if previous is None or previous.id == provider.id \
+        else f"Responsável alterado de {previous.name} para {provider.name}."
+    note = f"{change} {data.note.strip()}" if data.note and data.note.strip() else change
+    # Sem mudança de status o trigger não grava a linha do tempo: o registro é feito aqui.
+    ctx.db.add(
+        IncidentStatusHistory(
+            condominium_id=ctx.condominium_id,
+            incident_id=inc.id,
+            status=inc.status,
+            note=note,
+            changed_by_user_id=user_id,
+            changed_at=func.clock_timestamp(),
+        )
+    )
+    notify(ctx, [inc.requested_by_user_id], "incident_assigned", f"Manutenção {inc.code}: novo responsável", note,
+           incident_id=inc.id)
+    ctx.db.flush()
     return inc
 
 

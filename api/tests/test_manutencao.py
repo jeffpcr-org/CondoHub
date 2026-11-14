@@ -207,3 +207,99 @@ def test_event_rule_generates_after_reservation(client):
     assert cleaning[0]["preventive_trigger"] == "event"
     due = datetime.fromisoformat(cleaning[0]["due_at"])
     assert due == datetime.fromisoformat(reservation["end_datetime"]) + timedelta(hours=4)
+
+
+def test_list_incidents_filter_sort_and_pagination(client):
+    sindico = as_user(ROBERTO)
+    ids = [_open_incident(client, f"Chamado {n}")["id"] for n in range(3)]
+    ramos = _by_name(client, "/service-providers", "Hidráulica Ramos")
+    client.post(url(f"/incidents/{ids[1]}/review"), headers=sindico)
+    client.post(url(f"/incidents/{ids[1]}/approve"), json={"priority": "low", "assigned_provider_id": ramos["id"]}, headers=sindico)
+    client.post(url(f"/incidents/{ids[2]}/review"), headers=sindico)
+    client.post(url(f"/incidents/{ids[2]}/approve"), json={"priority": "high", "assigned_provider_id": ramos["id"]}, headers=sindico)
+
+    submitted = client.get(url("/incidents"), params={"status": "submitted"})
+    assert [i["id"] for i in submitted.json()] == [ids[0]]
+    assert submitted.headers["X-Total-Count"] == "1"
+
+    by_priority = client.get(url("/incidents"), params={"status": "approved", "sort": "priority", "order": "desc"}).json()
+    assert [i["id"] for i in by_priority] == [ids[2], ids[1]]
+
+    by_code = client.get(url("/incidents"), params={"sort": "code", "order": "asc"}).json()
+    assert [i["id"] for i in by_code] == ids
+
+    page = client.get(url("/incidents"), params={"limit": 2, "offset": 2})
+    assert page.headers["X-Total-Count"] == "3"
+    assert [i["id"] for i in page.json()] == [ids[0]]  # padrão: mais recentes primeiro
+
+    assert client.get(url("/incidents"), params={"sort": "title"}).status_code == 422
+
+
+def test_triage_requires_manager_author(client):
+    iid = _open_incident(client)["id"]
+    ramos = _by_name(client, "/service-providers", "Hidráulica Ramos")
+
+    no_author = client.post(url(f"/incidents/{iid}/review"))
+    assert no_author.status_code == 400 and error_code(no_author) == "user_required"
+    resident = client.post(url(f"/incidents/{iid}/review"), headers=as_user(ALINE))
+    assert resident.status_code == 403 and error_code(resident) == "manager_required"
+
+    client.post(url(f"/incidents/{iid}/review"), headers=as_user(ROBERTO))
+    approve = {"priority": "medium", "assigned_provider_id": ramos["id"]}
+    denied = client.post(url(f"/incidents/{iid}/approve"), json=approve, headers=as_user(ALINE))
+    assert denied.status_code == 403 and error_code(denied) == "manager_required"
+    denied = client.post(url(f"/incidents/{iid}/reject"), json={"reason": "other", "note": "Não"}, headers=as_user(ALINE))
+    assert denied.status_code == 403 and error_code(denied) == "manager_required"
+    assert client.get(url(f"/incidents/{iid}")).json()["status"] == "under_review"
+
+    blank = client.post(url(f"/incidents/{iid}/reject"), json={"reason": "other", "note": "   "}, headers=as_user(ROBERTO))
+    assert blank.status_code == 422
+
+    rejected = client.post(
+        url(f"/incidents/{iid}/reject"), json={"reason": "unit_responsibility", "note": " Reparo interno da unidade "},
+        headers=as_user(ROBERTO),
+    ).json()
+    assert rejected["status"] == "rejected"
+    assert rejected["rejection_note"] == "Reparo interno da unidade"
+    assert rejected["reviewed_by"]["name"] == "Roberto Mendes"
+
+
+def test_assign_provider(client):
+    sindico = as_user(ROBERTO)
+    iid = _open_incident(client)["id"]
+    ramos = _by_name(client, "/service-providers", "Hidráulica Ramos")
+    carlos = _by_name(client, "/service-providers", "Carlos Souza")
+    eletro = _by_name(client, "/service-providers", "Eletro Silva")
+
+    early = client.post(url(f"/incidents/{iid}/assignment"), json={"assigned_provider_id": carlos["id"]}, headers=sindico)
+    assert early.status_code == 409 and error_code(early) == "not_assignable"
+
+    client.post(url(f"/incidents/{iid}/review"), headers=sindico)
+    client.post(url(f"/incidents/{iid}/approve"), json={"priority": "high", "assigned_provider_id": ramos["id"]}, headers=sindico)
+
+    resident = client.post(url(f"/incidents/{iid}/assignment"), json={"assigned_provider_id": carlos["id"]}, headers=as_user(ALINE))
+    assert resident.status_code == 403 and error_code(resident) == "manager_required"
+    wrong = client.post(url(f"/incidents/{iid}/assignment"), json={"assigned_provider_id": eletro["id"]}, headers=sindico)
+    assert wrong.status_code == 422 and error_code(wrong) == "rule_violation"
+    same = client.post(url(f"/incidents/{iid}/assignment"), json={"assigned_provider_id": ramos["id"]}, headers=sindico)
+    assert same.status_code == 409 and error_code(same) == "already_assigned"
+
+    visit = (datetime.now() + timedelta(days=1)).astimezone().replace(microsecond=0)
+    assigned = client.post(
+        url(f"/incidents/{iid}/assignment"),
+        json={"assigned_provider_id": carlos["id"], "scheduled_start_at": visit.isoformat(), "note": "Ramos sem agenda"},
+        headers=sindico,
+    )
+    assert assigned.status_code == 200, assigned.text
+    body = assigned.json()
+    assert body["status"] == "approved"
+    assert body["assigned_provider"]["id"] == carlos["id"]
+    assert datetime.fromisoformat(body["scheduled_start_at"]) == visit
+    last = body["history"][-1]
+    assert last["note"] == "Responsável alterado de Hidráulica Ramos para Carlos Souza. Ramos sem agenda"
+    assert last["changed_by"]["name"] == "Roberto Mendes"
+
+    listed = client.get(url("/incidents"), params={"provider_id": carlos["id"]}).json()
+    assert iid in [i["id"] for i in listed]
+    kinds = {n["kind"] for n in client.get(url("/notifications"), headers=as_user(ALINE)).json()}
+    assert "incident_assigned" in kinds

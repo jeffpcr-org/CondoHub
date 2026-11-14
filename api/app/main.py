@@ -19,7 +19,7 @@ API da POC do CondoHub: **reserva de áreas comuns** e **manutenção**.
 app = FastAPI(title="CondoHub API", version="0.1.0", description=DESCRIPTION)
 
 # POC: frontend em outra origem durante o desenvolvimento.
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], expose_headers=["X-Total-Count"])
 
 register_error_handlers(app)
 app.include_router(core_router)
