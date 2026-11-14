@@ -31,3 +31,6 @@ Thumbs.db
 *.log
 *.dump
 *.backup
+
+# Arquivos enviados à API (fotos da manutenção)
+api/uploads/

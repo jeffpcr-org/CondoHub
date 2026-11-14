@@ -151,7 +151,7 @@ export default function maintenanceDetail(root, { params: [id] }) {
           </div>
           ${inc.description ? html`<div class="side__text">${inc.description}</div>` : ''}
           ${inc.attachments.length
-            ? html`<div class="photo-row">${inc.attachments.map((a, i) => html`<a href="${fileHref(a.file_url)}" target="_blank" rel="noopener">Foto ${i + 1}</a>`)}</div>`
+            ? html`<div class="photo-row">${inc.attachments.map((a, i) => html`<a class="photo-row__item" href="${fileHref(a.file_url)}" target="_blank" rel="noopener" aria-label="Abrir foto ${i + 1}"><img src="${fileHref(a.file_url)}" alt="Foto ${i + 1}" loading="lazy"></a>`)}</div>`
             : ''}
           <div class="facts">
             <div class="fact"><div class="fact__label">Aberta em</div><div class="fact__value">${shortDateTime(inc.created_at)}</div></div>

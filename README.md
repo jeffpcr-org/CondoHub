@@ -139,8 +139,18 @@ Os testes recriam o banco `condohub_test` a partir de `db/01`, `02` e `03` e nã
 - `POST /incidents/{id}/assignment` troca o prestador ou o funcionário responsável de uma manutenção aprovada ou em execução. A primeira atribuição acontece em `/approve`.
 - Todas as rotas de dados ficam sob `/condominiums/{condominium_id}`. Condomínio de demonstração: `11111111-1111-1111-1111-111111111111`.
 - Erros sempre no formato `{"error": {"code": "slot_taken", "message": "Este horário já foi reservado"}}`. O `code` é estável e serve para escolher a tela; a lista de cada rota está na documentação.
-- Fotos e PDFs entram como endereço (`file_url`); o upload de arquivos fica fora da POC.
+- As fotos da solicitação de manutenção são enviadas em `multipart/form-data` (veja abaixo). O regulamento da área continua entrando como endereço (`file_url`).
 - A geração das manutenções preventivas roda por `POST /condominiums/{id}/jobs/preventive-maintenance/run`. O parâmetro `now` permite simular uma data.
+
+### Fotos da solicitação de manutenção (upload)
+
+É a tela **Manutenções › Abrir solicitação** (`#/manutencao/nova`): o botão "Adicionar foto" abre o seletor de imagens do aparelho e mostra as miniaturas antes do envio.
+
+- `POST /incidents` aceita `application/json` (como antes, com `photo_urls`) **ou** `multipart/form-data` com os mesmos campos e até **5 imagens** no campo `photos`, repetido uma vez por foto. As fotos voltam em `attachments[].file_url`.
+- `POST /incidents/{id}/attachments` acrescenta uma foto: o arquivo vai em `file` (multipart) ou, em JSON, o endereço vai em `file_url`.
+- Só imagens: JPG, PNG ou WebP, até 10 MB cada. Erros: `415 invalid_file_type` (inclusive PDF, ou conteúdo que não corresponde à extensão), `413 file_too_large`, `422 empty_file`, `422 too_many_files`. Com qualquer foto inválida, nada é gravado.
+- As fotos ficam em `api/uploads/incidents/<condomínio>/` (fora do git), com nome aleatório. `GET /files/...` as entrega inline, para abrir no navegador. Pasta e limite: `CONDOHUB_UPLOAD_DIR` e `CONDOHUB_MAX_UPLOAD_BYTES` (veja `api/.env.example`).
+- Arquivo e banco andam juntos: se a gravação da solicitação falhar, as fotos já gravadas são apagadas.
 
 ### Inadimplência
 

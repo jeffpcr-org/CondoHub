@@ -54,8 +54,10 @@ async function send(method, path, { body, query } = {}) {
     (Array.isArray(value) ? value : [value]).forEach((v) => url.searchParams.append(key, v));
   }
 
+  // FormData (envio de arquivos): o navegador monta o multipart e o Content-Type com o boundary.
+  const isForm = body instanceof FormData;
   const headers = {};
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
   if (s.userId) headers['X-User-Id'] = s.userId;
 
   const controller = new AbortController();
@@ -65,7 +67,7 @@ async function send(method, path, { body, query } = {}) {
     res = await fetch(url, {
       method,
       headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: body === undefined || isForm ? body : JSON.stringify(body),
       signal: controller.signal,
     });
   } catch (err) {
@@ -112,6 +114,18 @@ export function clearCache() {
 }
 onSettingsChange(clearCache);
 
+function incidentBody(data, photos) {
+  if (!photos.length) return data;
+  // Dados de demonstração: a API simulada guarda um endereço local da imagem escolhida.
+  if (settings().mock) return { ...data, photo_urls: photos.map((f) => URL.createObjectURL(f)) };
+  const form = new FormData();
+  for (const [key, value] of Object.entries(data)) {
+    if (value !== null && value !== undefined && !Array.isArray(value)) form.append(key, value);
+  }
+  photos.forEach((file) => form.append('photos', file, file.name));
+  return form;
+}
+
 export const api = {
   condominium: () => cached('condo', () => request('GET', '').then((c) => {
     setTimezone(c.timezone);
@@ -146,7 +160,8 @@ export const api = {
   incidents: (query) => request('GET', '/incidents', { query }),
   incidentsSummary: () => request('GET', '/incidents/summary'),
   incident: (id) => request('GET', `/incidents/${id}`),
-  createIncident: (data) => request('POST', '/incidents', { body: data }),
+  // `photos`: File[] da tela. Com fotos, vai como multipart (campo `photos` repetido).
+  createIncident: (data, photos = []) => request('POST', '/incidents', { body: incidentBody(data, photos) }),
   scheduleIncident: (data) => request('POST', '/incidents/scheduled', { body: data }),
   reviewIncident: (id) => request('POST', `/incidents/${id}/review`),
   approveIncident: (id, data) => request('POST', `/incidents/${id}/approve`, { body: data }),
@@ -172,6 +187,6 @@ export const api = {
 /** Endereço público de um arquivo (regulamento). Caminhos relativos vêm da API. */
 export function fileHref(fileUrl) {
   if (!fileUrl) return '#';
-  if (/^https?:\/\//.test(fileUrl)) return fileUrl;
+  if (/^(https?:\/\/|blob:|data:)/.test(fileUrl)) return fileUrl;
   return settings().apiBase.replace(/\/+$/, '') + fileUrl;
 }

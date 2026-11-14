@@ -121,7 +121,10 @@ class IncidentCreate(Schema):
     location_id: uuid.UUID
     maintenance_type_id: uuid.UUID
     unit_id: uuid.UUID
-    photo_urls: list[str] = Field(default_factory=list, description="Fotos já armazenadas (upload fora da POC)")
+    photo_urls: list[str] = Field(
+        default_factory=list,
+        description="Endereços de fotos já armazenadas (JSON). Para enviar as imagens, use multipart com `photos`.",
+    )
 
 
 class ScheduledIncidentCreate(Schema):
@@ -175,7 +178,7 @@ class RateIn(Schema):
 
 
 class AttachmentCreate(Schema):
-    file_url: str
+    file_url: str | None = Field(None, description="Endereço de foto já armazenada (JSON); em multipart, envie `file`")
 
 
 class IncidentSummary(Schema):

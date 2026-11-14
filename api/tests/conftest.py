@@ -5,10 +5,14 @@ Cada teste roda numa transação desfeita no final.
 """
 
 import os
+import shutil
+import tempfile
 from pathlib import Path
 
 TEST_DB = os.environ.get("CONDOHUB_TEST_DB", "condohub_test")
 os.environ["CONDOHUB_DATABASE_URL"] = f"postgresql+psycopg:///{TEST_DB}"
+os.environ["CONDOHUB_UPLOAD_DIR"] = UPLOAD_DIR = tempfile.mkdtemp(prefix="condohub-uploads-")
+os.environ["CONDOHUB_MAX_UPLOAD_BYTES"] = str(256 * 1024)
 
 import psycopg  # noqa: E402
 import pytest  # noqa: E402
@@ -41,6 +45,7 @@ def database():
             conn.execute((DB_DIR / name).read_text(encoding="utf-8"))
     yield
     engine.dispose()
+    shutil.rmtree(UPLOAD_DIR, ignore_errors=True)
 
 
 @pytest.fixture

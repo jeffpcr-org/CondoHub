@@ -4,13 +4,20 @@ import { html } from '../../html.js';
 import { icon } from '../../icons.js';
 import { createScreen, errorHandlers, errorView, loadingView, spin, toast, topbar, wait } from '../../ui.js';
 
+// Mesmas regras da API (POST /incidents, campo `photos`): conferidas aqui para avisar antes do envio.
+const PHOTO_TYPES = { 'image/jpeg': 'JPG', 'image/png': 'PNG', 'image/webp': 'WebP' };
+const PHOTO_EXTENSIONS = /\.(jpe?g|png|webp)$/i;
+const MAX_PHOTOS = 5;
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+
 export default function maintenanceNew(root) {
   const screen = createScreen(root);
   let me = null;
   let locations = [];
   let types = [];
-  const form = { location_id: '', title: '', maintenance_type_id: '', description: '', photo: '', unit_id: '' };
-  let showPhoto = false;
+  const form = { location_id: '', title: '', maintenance_type_id: '', description: '', unit_id: '' };
+  let photos = []; // { id, file, preview }
+  let photoError = null;
   let showHint = false;
   let sending = false;
   let error = null;
@@ -59,14 +66,7 @@ export default function maintenanceNew(root) {
             <label for="m-desc">Descrição</label>
             <textarea id="m-desc" class="textarea" name="description" rows="4" placeholder="Descreva o problema, desde quando acontece e se há risco.">${form.description}</textarea>
           </div>
-          ${showPhoto
-            ? html`
-              <div class="field">
-                <label for="m-photo">Endereço da foto</label>
-                <input id="m-photo" class="input" name="photo" value="${form.photo}" inputmode="url" placeholder="https://…" autocomplete="off">
-                <span class="hint">O envio de arquivos fica fora da POC: informe o endereço de uma foto já armazenada.</span>
-              </div>`
-            : html`<button type="button" class="btn btn--ghost" data-action="photo" style="border-style:dashed">${icon('plus', 18, 2.2)} Adicionar foto (opcional)</button>`}
+          ${photosView()}
         </div>
         ${showHint && !valid() ? html`<div class="form-error" role="alert">Preencha local, título e tipo para enviar.</div>` : ''}
         ${error ? html`<div class="notice notice--danger" role="alert">${icon('alert', 18)}<div>${error}</div></div>` : ''}
@@ -74,6 +74,55 @@ export default function maintenanceNew(root) {
       <footer class="footer">
         <button type="button" class="btn btn--primary" data-action="submit" ${sending || noUnit ? 'disabled' : ''}>${sending ? html`${spin()} Enviando…` : 'Enviar solicitação'}</button>
       </footer>`;
+  }
+
+  function photosView() {
+    const input = html`<input id="m-photos" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>`;
+    const hint = html`<span class="hint" id="m-photos-hint">JPG, PNG ou WebP, até 10 MB cada. Máximo de ${MAX_PHOTOS} fotos.</span>`;
+    const err = photoError ? html`<div class="form-error" role="alert">${photoError}</div>` : '';
+    if (!photos.length) {
+      return html`
+        ${input}
+        <button type="button" class="btn btn--ghost" data-action="photo" data-focus-key="photo-add" style="border-style:dashed" aria-describedby="m-photos-hint">${icon('plus', 18, 2.2)} Adicionar foto (opcional)</button>
+        ${hint}${err}`;
+    }
+    return html`
+      <div class="field">
+        <span class="field__label" id="m-photos-label">Fotos (${photos.length} de ${MAX_PHOTOS})</span>
+        ${input}
+        <ul class="photo-picker" aria-labelledby="m-photos-label">
+          ${photos.map((p, i) => html`
+            <li class="photo-picker__item">
+              <img src="${p.preview}" alt="Foto ${i + 1}: ${p.file.name}">
+              <button type="button" class="photo-picker__remove" data-action="remove-photo" data-id="${p.id}" aria-label="Remover foto ${i + 1}">${icon('x', 14, 2.4)}</button>
+            </li>`)}
+          ${photos.length < MAX_PHOTOS
+            ? html`<li><button type="button" class="photo-picker__add" data-action="photo" data-focus-key="photo-add" aria-label="Adicionar mais fotos">${icon('plus', 20, 2.2)}</button></li>`
+            : ''}
+        </ul>
+        ${hint}${err}
+      </div>`;
+  }
+
+  function addPhotos(files) {
+    const rejected = [];
+    let overflow = false;
+    for (const file of files) {
+      const typeOk = file.type ? file.type in PHOTO_TYPES : PHOTO_EXTENSIONS.test(file.name);
+      if (!typeOk) rejected.push(`${file.name} não é JPG, PNG ou WebP`);
+      else if (file.size > MAX_PHOTO_BYTES) rejected.push(`${file.name} passa de 10 MB`);
+      else if (!file.size) rejected.push(`${file.name} está vazio`);
+      else if (photos.length >= MAX_PHOTOS) overflow = true;
+      else photos.push({ id: crypto.randomUUID(), file, preview: URL.createObjectURL(file) });
+    }
+    if (overflow) rejected.push(`o limite é de ${MAX_PHOTOS} fotos`);
+    photoError = rejected.length ? `Não foi possível adicionar: ${rejected.join('; ')}.` : null;
+    paint();
+  }
+
+  function clearPhotos() {
+    photos.forEach((p) => URL.revokeObjectURL(p.preview));
+    photos = [];
   }
 
   function sentView() {
@@ -104,10 +153,14 @@ export default function maintenanceNew(root) {
       form.maintenance_type_id = d.id;
       paint();
     },
-    photo: () => {
-      showPhoto = true;
+    photo: () => screen.el.querySelector('#m-photos')?.click(),
+    'remove-photo': (d) => {
+      const photo = photos.find((p) => p.id === d.id);
+      if (photo) URL.revokeObjectURL(photo.preview);
+      photos = photos.filter((p) => p.id !== d.id);
+      photoError = null;
       paint();
-      screen.el.querySelector('#m-photo')?.focus();
+      screen.el.querySelector('[data-action="remove-photo"], [data-focus-key="photo-add"]')?.focus();
     },
     submit: async () => {
       if (!valid()) {
@@ -125,11 +178,11 @@ export default function maintenanceNew(root) {
             location_id: form.location_id,
             maintenance_type_id: form.maintenance_type_id,
             unit_id: form.unit_id,
-            photo_urls: form.photo.trim() ? [form.photo.trim()] : [],
-          }),
+          }, photos.map((p) => p.file)),
           wait(500),
         ]);
         created = res;
+        clearPhotos();
         toast.success(`Solicitação ${res.code} registrada`);
       } catch (err) {
         error = err.code === 'network_error' || err.code === 'timeout'
@@ -143,6 +196,10 @@ export default function maintenanceNew(root) {
   });
 
   const sync = (e) => {
+    if (e.target.id === 'm-photos') {
+      if (e.type === 'change' && e.target.files.length) addPhotos([...e.target.files]);
+      return;
+    }
     if (e.target.name in form) form[e.target.name] = e.target.value;
   };
   screen.el.addEventListener('input', sync);

@@ -2,9 +2,10 @@ import uuid
 from datetime import date, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import func, or_, select
 
+from app.body import Payload, form_or_json, openapi_body
 from app.context import CtxDep
 from app.enums import (
     OPEN_INCIDENT_STATUSES,
@@ -69,6 +70,12 @@ INCIDENT_SORT = {
     "updated_at": Incident.updated_at,
     "code": Incident.code,
 }
+PHOTO_ERRORS = (
+    "Fotos: `invalid_file_type` (415: só JPG, PNG ou WebP, e o conteúdo precisa corresponder à extensão), "
+    "`file_too_large` (413, padrão 10 MB por foto), `empty_file` (422), `too_many_files` (422, máximo 5)."
+)
+incident_payload = form_or_json(IncidentCreate, files={"photos": service.MAX_PHOTOS}, list_fields=("photo_urls",))
+attachment_payload = form_or_json(AttachmentCreate, files={"file": 1})
 MONTH = Annotated[str, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", examples=["2026-11"])]
 
 
@@ -217,10 +224,16 @@ def incidents_summary(ctx: CtxDep):
     status_code=201,
     tags=[INCIDENTS],
     summary="Abrir solicitação (morador)",
-    description="Nasce como `submitted`. O protocolo (MNT-0001) é gerado pelo banco.",
+    description=(
+        "Nasce como `submitted`. O protocolo (MNT-0001) é gerado pelo banco. "
+        "Aceita `application/json` ou `multipart/form-data` com os mesmos campos e até 5 imagens em `photos` "
+        "(repita o campo para cada foto); elas voltam em `attachments`. " + PHOTO_ERRORS
+    ),
+    openapi_extra=openapi_body(IncidentCreate, {"photos": (service.MAX_PHOTOS, "Fotos do problema: JPG, PNG ou WebP")}),
 )
-def create_incident(ctx: CtxDep, data: IncidentCreate):
-    return service.incident_detail(ctx, service.create_resident_incident(ctx, data).id)
+def create_incident(ctx: CtxDep, payload: Annotated[Payload[IncidentCreate], Depends(incident_payload)]):
+    incident = service.create_resident_incident(ctx, payload.data, payload.files.get("photos", []))
+    return service.incident_detail(ctx, incident.id)
 
 
 @router.post(
@@ -330,10 +343,13 @@ def rate_incident(ctx: CtxDep, incident_id: uuid.UUID, data: RateIn):
     status_code=201,
     tags=[INCIDENTS],
     summary="Anexar foto",
-    description="Recebe o endereço do arquivo já armazenado (upload fora do escopo da POC).",
+    description="Envie a imagem em `file` (multipart/form-data) ou, em JSON, o endereço já armazenado em `file_url`. "
+    + PHOTO_ERRORS,
+    openapi_extra=openapi_body(AttachmentCreate, {"file": (1, "Foto: JPG, PNG ou WebP")}),
 )
-def add_attachment(ctx: CtxDep, incident_id: uuid.UUID, data: AttachmentCreate):
-    return service.add_attachment(ctx, service.get_incident(ctx, incident_id), data.file_url)
+def add_attachment(ctx: CtxDep, incident_id: uuid.UUID, payload: Annotated[Payload[AttachmentCreate], Depends(attachment_payload)]):
+    incident = service.get_incident(ctx, incident_id)
+    return service.add_attachment(ctx, incident, payload.data.file_url, payload.first("file"))
 
 
 # ---------------------------------------------------------------- histórico

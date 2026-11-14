@@ -10,7 +10,9 @@ from datetime import date, datetime, time, timedelta
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.exc import DBAPIError
+from starlette.datastructures import UploadFile
 
+from app import storage
 from app.context import Ctx
 from app.core.models import AppUser, Unit, UnitResident
 from app.core.schemas import Ref, UnitOut
@@ -263,7 +265,26 @@ def _save(ctx: Ctx, inc: Incident) -> Incident:
     return inc
 
 
-def create_resident_incident(ctx: Ctx, data: IncidentCreate) -> Incident:
+MAX_PHOTOS = 5
+INCIDENT_FILES = "incidents"
+
+
+def validate_photo(upload: UploadFile) -> storage.ValidatedFile:
+    return storage.validate_upload(upload)
+
+
+def _save_photo(ctx: Ctx, inc: Incident, photo: storage.ValidatedFile, user_id: uuid.UUID) -> IncidentAttachment:
+    attachment = IncidentAttachment(
+        condominium_id=ctx.condominium_id,
+        incident_id=inc.id,
+        file_url=storage.save(ctx.db, f"{INCIDENT_FILES}/{ctx.condominium_id}", photo),
+        uploaded_by_user_id=user_id,
+    )
+    ctx.db.add(attachment)
+    return attachment
+
+
+def create_resident_incident(ctx: Ctx, data: IncidentCreate, photos: list[UploadFile] = ()) -> Incident:
     user_id = ctx.require_user()
     _check_catalog(ctx, data.location_id, data.maintenance_type_id)
     linked = ctx.db.scalar(
@@ -271,6 +292,9 @@ def create_resident_incident(ctx: Ctx, data: IncidentCreate) -> Incident:
     )
     if not linked:
         raise AppError(422, "unit_not_linked", "Você não está vinculado a esta unidade")
+    if len(photos) + len(data.photo_urls) > MAX_PHOTOS:
+        raise AppError(422, "too_many_files", f"Envie no máximo {MAX_PHOTOS} fotos")
+    validated = [validate_photo(p) for p in photos]  # tudo validado antes de gravar qualquer coisa
 
     ctx.status_note(None)
     inc = Incident(
@@ -290,6 +314,8 @@ def create_resident_incident(ctx: Ctx, data: IncidentCreate) -> Incident:
         ctx.db.add(
             IncidentAttachment(condominium_id=ctx.condominium_id, incident_id=inc.id, file_url=url, uploaded_by_user_id=user_id)
         )
+    for photo in validated:
+        _save_photo(ctx, inc, photo, user_id)
     notify(ctx, manager_ids(ctx), "incident_submitted", f"Nova solicitação {inc.code}: {inc.title}", incident_id=inc.id)
     ctx.db.flush()
     return inc
@@ -424,11 +450,22 @@ def rate_incident(ctx: Ctx, inc: Incident, data: RateIn) -> Incident:
     return _save(ctx, inc)
 
 
-def add_attachment(ctx: Ctx, inc: Incident, file_url: str) -> IncidentAttachment:
-    attachment = IncidentAttachment(
-        condominium_id=ctx.condominium_id, incident_id=inc.id, file_url=file_url, uploaded_by_user_id=ctx.require_user()
-    )
-    ctx.db.add(attachment)
+def add_attachment(
+    ctx: Ctx, inc: Incident, file_url: str | None = None, upload: UploadFile | None = None
+) -> IncidentAttachment:
+    user_id = ctx.require_user()
+    if (file_url is None) == (upload is None):
+        raise AppError(422, "file_required", "Envie a foto em `file` (multipart) ou o endereço em `file_url` (JSON)")
+    count = ctx.db.scalar(select(func.count()).where(IncidentAttachment.incident_id == inc.id))
+    if count >= MAX_PHOTOS:
+        raise AppError(422, "too_many_files", f"A solicitação já tem {MAX_PHOTOS} fotos")
+    if upload is not None:
+        attachment = _save_photo(ctx, inc, validate_photo(upload), user_id)
+    else:
+        attachment = IncidentAttachment(
+            condominium_id=ctx.condominium_id, incident_id=inc.id, file_url=file_url, uploaded_by_user_id=user_id
+        )
+        ctx.db.add(attachment)
     ctx.db.flush()
     return attachment
 
